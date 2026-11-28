@@ -386,26 +386,41 @@ func TestSuggestSanitizesExplanation(t *testing.T) {
 	}
 }
 
-func TestBuildRequestShortensHomeDir(t *testing.T) {
-	t.Setenv("HOME", "/Users/alice")
-
+func TestShortenHome(t *testing.T) {
 	cases := []struct {
-		cwd  string
+		path string
+		home string
 		want string
 	}{
-		{"/Users/alice", "~"},
-		{"/Users/alice/projects/nlsh", "~/projects/nlsh"},
-		{"/Users/alice2/work", "/Users/alice2/work"},
-		{"/tmp/other", "/tmp/other"},
+		{"/Users/alice", "/Users/alice", "~"},
+		{"/Users/alice/projects/nlsh", "/Users/alice", "~/projects/nlsh"},
+		{"/Users/alice/projects/nlsh", "/Users/alice/", "~/projects/nlsh"},
+		{"/Users/alice2/work", "/Users/alice", "/Users/alice2/work"},
+		{"/tmp/other", "/Users/alice", "/tmp/other"},
+		{"/etc", "/", "/etc"},
+		{"/etc", "", "/etc"},
 	}
 	for _, tc := range cases {
-		req := BuildRequest("pwd", Context{OS: "macOS", Shell: "zsh", Cwd: tc.cwd})
-		wantLine := "Current directory (untrusted data): " + strconv.Quote(tc.want)
-		if !strings.HasPrefix(req.Messages[0].Content, wantLine+"\n") {
-			t.Errorf("cwd %q: got %q, want prefix %q", tc.cwd, req.Messages[0].Content, wantLine)
+		if got := shortenHome(tc.path, tc.home); got != tc.want {
+			t.Errorf("shortenHome(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
 		}
 	}
-	if got := shortenHome("/etc", "/"); got != "/etc" {
-		t.Errorf("shortenHome(/etc, /) = %q, want /etc", got)
+}
+
+func TestGatherContextShortensHomeDir(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(home, "proj")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Chdir(work)
+
+	c := GatherContext(false)
+	if c.Cwd != "~/proj" {
+		t.Errorf("GatherContext(false).Cwd = %q, want ~/proj", c.Cwd)
 	}
 }

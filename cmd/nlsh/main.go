@@ -145,14 +145,13 @@ func writeDryRun(w io.Writer, cfg config.Resolved, query, format string) error {
 		}
 		return json.NewEncoder(w).Encode(out)
 	}
+	body := rawBody
 	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, rawBody, "", "  "); err != nil {
-		_, err = fmt.Fprintf(w, "POST %s\nprovider: %s  send_dir_listing: %v\n\n%s\n",
-			endpoint, cfg.ProviderName, cfg.SendDirListing, rawBody)
-		return err
+	if json.Indent(&pretty, rawBody, "", "  ") == nil {
+		body = pretty.Bytes()
 	}
 	_, err = fmt.Fprintf(w, "POST %s\nprovider: %s  send_dir_listing: %v\n\n%s\n",
-		endpoint, cfg.ProviderName, cfg.SendDirListing, pretty.String())
+		endpoint, cfg.ProviderName, cfg.SendDirListing, body)
 	return err
 }
 

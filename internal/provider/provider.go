@@ -91,6 +91,22 @@ func PresetNames() []string {
 
 var httpClient = &http.Client{Timeout: 60 * time.Second}
 
+type payloadProvider interface {
+	Provider
+	buildPayload(req Request) (string, []byte, error)
+}
+
+func build(name string, s Settings) (payloadProvider, error) {
+	switch s.Kind {
+	case "anthropic":
+		return &Anthropic{name: name, s: s}, nil
+	case "openai", "":
+		return &OpenAICompat{name: name, s: s}, nil
+	default:
+		return nil, fmt.Errorf("provider %q: unknown kind %q (use \"anthropic\" or \"openai\")", name, s.Kind)
+	}
+}
+
 // New builds a Provider from settings.
 func New(name string, s Settings) (Provider, error) {
 	if s.NeedKey && s.APIKey == "" {
@@ -100,14 +116,7 @@ func New(name string, s Settings) (Provider, error) {
 		}
 		return nil, fmt.Errorf("provider %q needs an API key: set %s or run `nlsh key set %s`", name, hint, name)
 	}
-	switch s.Kind {
-	case "anthropic":
-		return &Anthropic{name: name, s: s}, nil
-	case "openai", "":
-		return &OpenAICompat{name: name, s: s}, nil
-	default:
-		return nil, fmt.Errorf("provider %q: unknown kind %q (use \"anthropic\" or \"openai\")", name, s.Kind)
-	}
+	return build(name, s)
 }
 
 // IsLocalURL reports whether rawURL targets the local machine (localhost or a
@@ -128,12 +137,9 @@ func IsLocalURL(rawURL string) bool {
 // BuildPayload builds the endpoint URL and JSON request body for the named
 // provider without checking API keys or making network calls.
 func BuildPayload(name string, s Settings, req Request) (string, []byte, error) {
-	switch s.Kind {
-	case "anthropic":
-		return (&Anthropic{name: name, s: s}).buildPayload(req)
-	case "openai", "":
-		return (&OpenAICompat{name: name, s: s}).buildPayload(req)
-	default:
-		return "", nil, fmt.Errorf("provider %q: unknown kind %q (use \"anthropic\" or \"openai\")", name, s.Kind)
+	p, err := build(name, s)
+	if err != nil {
+		return "", nil, err
 	}
+	return p.buildPayload(req)
 }

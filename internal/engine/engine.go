@@ -102,9 +102,9 @@ func sanitizeEntry(name string) (string, bool) {
 // GatherContext collects the local context for a request.
 func GatherContext(sendListing bool) Context {
 	c := Context{OS: osName(), Shell: shellName()}
-	c.Cwd, _ = os.Getwd()
-	if sendListing && c.Cwd != "" {
-		if ents, err := os.ReadDir(c.Cwd); err == nil {
+	cwd, _ := os.Getwd()
+	if sendListing && cwd != "" {
+		if ents, err := os.ReadDir(cwd); err == nil {
 			for _, e := range ents {
 				if strings.HasPrefix(e.Name(), ".") {
 					continue
@@ -121,6 +121,10 @@ func GatherContext(sendListing bool) Context {
 			}
 		}
 	}
+	if home, err := os.UserHomeDir(); err == nil {
+		cwd = shortenHome(cwd, home)
+	}
+	c.Cwd = cwd
 	return c
 }
 
@@ -173,11 +177,7 @@ func shortenHome(path, home string) string {
 // BuildRequest creates the model request for a query.
 func BuildRequest(query string, c Context) provider.Request {
 	var u strings.Builder
-	rawCwd := c.Cwd
-	if home, err := os.UserHomeDir(); err == nil {
-		rawCwd = shortenHome(rawCwd, home)
-	}
-	cwd, cwdShort := sanitizeText(rawCwd, maxCwdLen)
+	cwd, cwdShort := sanitizeText(c.Cwd, maxCwdLen)
 	cwdOut := strconv.Quote(cwd)
 	if cwdShort {
 		cwdOut += " (shortened)"
