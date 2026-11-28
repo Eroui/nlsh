@@ -5,16 +5,50 @@ emulate -L zsh
 zmodload zsh/zpty
 root=${0:A:h:h}
 port=$(( 20000 + RANDOM % 20000 ))
+tmpdir=$(mktemp -d)
 python3 -I $root/test/fake_model.py $port & srv=$!
-trap 'kill $srv 2>/dev/null; zpty -d sh 2>/dev/null' EXIT
+trap 'kill $srv 2>/dev/null; zpty -d sh 2>/dev/null; rm -rf -- $tmpdir' EXIT
 sleep 0.5
 
+cat > $tmpdir/stderr_wrap.zsh <<'EOF'
+#!/bin/zsh -f
+print -u2 "warning: noisy stderr from model wrapper"
+exec "$NLSH_REAL_BIN" "$@"
+EOF
+cat > $tmpdir/two_fields.sh <<'EOF'
+#!/bin/sh
+printf 'echo BAD_2_$((6*7))\0only two'
+EOF
+cat > $tmpdir/four_fields.sh <<'EOF'
+#!/bin/sh
+printf 'echo BAD_4_$((6*7))\0exp\0safe\0extra'
+EOF
+cat > $tmpdir/bad_risk.sh <<'EOF'
+#!/bin/sh
+printf 'echo BAD_RISK_$((6*7))\0exp\0bogus'
+EOF
+cat > $tmpdir/ctrl_cmd.sh <<'EOF'
+#!/bin/sh
+printf 'echo BAD_ESC_$((6*7))\033[31m\0exp\0safe'
+EOF
+chmod +x $tmpdir/*
+
 export NLSH_PROVIDER=ollama NLSH_BASE_URL=http://127.0.0.1:$port/v1 NLSH_NO_KEYCHAIN=1 NLSH_CONFIG=/nonexistent/x.json
-export NLSH_BIN=$root/bin/nlsh TERM=xterm-256color
+export NLSH_BIN=$root/bin/nlsh NLSH_REAL_BIN=$root/bin/nlsh TERM=xterm-256color
 fails=0
 
 zpty sh zsh -f -i
 zpty -w sh "PS1='READY> '; source $root/shell/nlsh.zsh; cd $root"
+
+run_sync() {
+  zpty -w sh "$1; print -r -- SYNC_\$((10+1))"
+  local buf='' chunk start=$SECONDS
+  while (( SECONDS - start < 5 )); do
+    if zpty -r -t sh chunk; then buf+=$chunk; else sleep 0.05; fi
+    [[ $buf == *'SYNC_11'*'READY> '* ]] && return 0
+  done
+  print "FAIL - sync ($1)"; (( fails++ )); return 1
+}
 
 expect() {  # expect <label> <pattern>
   local buf='' chunk start=$SECONDS
@@ -83,8 +117,63 @@ zpty -n -w sh $'\x15\r'
 # 4. No command possible: message shown, nothing replaced.
 zpty -n -w sh $'? impossible: make coffee\r'
 expect "explains when no command fits" "can't make coffee"
+zpty -n -w sh $'\x15\r'
 
-# 5. Normal commands are untouched.
+# 5. Control char in model command is rejected and never runs.
+zpty -n -w sh $'? ctrl-cmd\r'
+expect "control char in command rejected" 'disallowed control character'
+expect_not "rejected ctrl-cmd did not run" 'BAD_CTRL_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+# 6. Control/NUL/ANSI in explanation is sanitised; danger is still enforced.
+zpty -n -w sh $'? ctrl-explain\r'
+expect "ctrl-explain still flagged danger" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "ctrl-explain asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect_not "ctrl-explain n does not run it" 'WIPED_CTRL_42' 1.0
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
+# 7. Stderr noise on exit 0 does not corrupt suggestion or risk.
+run_sync "NLSH_BIN=$tmpdir/stderr_wrap.zsh"
+zpty -n -w sh $'? wipe the build folder\r'
+expect "stderr noise does not mask danger" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "stderr noise still requires y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
+# 8. Wrong field counts (2 and 4 fields) are rejected.
+run_sync "NLSH_BIN=$tmpdir/two_fields.sh"
+zpty -n -w sh $'? test two\r'
+expect "2 fields rejected" 'unexpected output format'
+expect_not "2-field output did not run" 'BAD_2_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+run_sync "NLSH_BIN=$tmpdir/four_fields.sh"
+zpty -n -w sh $'? test four\r'
+expect "4 fields rejected" 'unexpected output format'
+expect_not "4-field output did not run" 'BAD_4_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+# 9. Unknown risk level is rejected (fail closed).
+run_sync "NLSH_BIN=$tmpdir/bad_risk.sh"
+zpty -n -w sh $'? test risk\r'
+expect "unknown risk rejected" 'unexpected risk level'
+expect_not "unknown risk output did not run" 'BAD_RISK_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+# 10. Widget-level control char check rejects raw ESC.
+run_sync "NLSH_BIN=$tmpdir/ctrl_cmd.sh"
+zpty -n -w sh $'? test ctrl\r'
+expect "widget rejects control char" 'rejected output containing control characters'
+expect_not "widget ctrl output did not run" 'BAD_ESC_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+# 11. Normal commands are untouched.
+run_sync "NLSH_BIN=$root/bin/nlsh"
 zpty -n -w sh $'\x15echo plain_$((1+1))\r'
 expect "normal Enter still works" 'plain_2'
 
