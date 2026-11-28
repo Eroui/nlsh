@@ -43,7 +43,7 @@ func main() {
 		err = cmdSuggest(os.Args[1:])
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "nlsh:", err)
+		fmt.Fprintln(os.Stderr, "nlsh:", engine.SanitizeDisplay(err.Error(), 300))
 		os.Exit(1)
 	}
 }
@@ -93,7 +93,8 @@ func cmdSuggest(args []string) error {
 	case "json":
 		return json.NewEncoder(os.Stdout).Encode(s)
 	case "zsh":
-		if strings.ContainsRune(s.Command, '\x00') || strings.ContainsRune(s.Explanation, '\x00') || strings.ContainsRune(s.Risk, '\x00') {
+		// Defence in depth: engine.Suggest already rejects NULs and normalises Risk.
+		if strings.ContainsRune(s.Command+s.Explanation+s.Risk, 0) {
 			return fmt.Errorf("suggestion contains NUL byte")
 		}
 		if s.Risk != engine.RiskSafe && s.Risk != engine.RiskCaution && s.Risk != engine.RiskDanger {

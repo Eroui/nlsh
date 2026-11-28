@@ -361,6 +361,7 @@ func TestSuggestSanitizesExplanation(t *testing.T) {
 		{"osc", "\x1b]0;spoof\x07Lists files", "Lists files"},
 		{"nul and crlf", "Line one\r\nLine\x00 two", "Line one Line two"},
 		{"bidi and c1", "\u202eHidden \u009b31mhint", "Hidden hint"},
+		{"long explanation", strings.Repeat("x", 400), strings.Repeat("x", maxExplanationLen-1) + "…"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

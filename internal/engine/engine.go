@@ -25,9 +25,10 @@ const (
 )
 
 const (
-	maxDirEntries   = 60
-	maxEntryNameLen = 80
-	maxCwdLen       = 256
+	maxDirEntries     = 60
+	maxEntryNameLen   = 80
+	maxCwdLen         = 256
+	maxExplanationLen = 300
 )
 
 // Context describes where the command will run.
@@ -46,10 +47,10 @@ type Suggestion struct {
 	Risk        string `json:"risk"`
 }
 
-// sanitizeContextValue strips control and invisible format characters, normalises
+// sanitizeText strips control and invisible format characters, normalises
 // line/tab whitespace to spaces, and caps the result to maxRunes runes.
 // The boolean reports whether the value was shortened.
-func sanitizeContextValue(s string, maxRunes int) (string, bool) {
+func sanitizeText(s string, maxRunes int) (string, bool) {
 	if maxRunes <= 0 {
 		return "", s != ""
 	}
@@ -88,7 +89,7 @@ func sanitizeEntry(name string) (string, bool) {
 	if isDir {
 		limit--
 	}
-	clean, truncated := sanitizeContextValue(base, limit)
+	clean, truncated := sanitizeText(base, limit)
 	if strings.TrimSpace(clean) == "" || strings.HasPrefix(clean, ".") {
 		return "", false
 	}
@@ -156,7 +157,7 @@ Rules:
 // BuildRequest creates the model request for a query.
 func BuildRequest(query string, c Context) provider.Request {
 	var u strings.Builder
-	cwd, cwdShort := sanitizeContextValue(c.Cwd, maxCwdLen)
+	cwd, cwdShort := sanitizeText(c.Cwd, maxCwdLen)
 	cwdOut := strconv.Quote(cwd)
 	if cwdShort {
 		cwdOut += " (shortened)"
@@ -208,7 +209,7 @@ func Suggest(ctx context.Context, p provider.Provider, query string, c Context) 
 	if err := validateCommand(s.Command); err != nil {
 		return Suggestion{}, err
 	}
-	s.Explanation = sanitizeExplanation(s.Explanation)
+	s.Explanation = SanitizeDisplay(s.Explanation, maxExplanationLen)
 	s.Risk = maxRisk(normalizeRisk(s.Risk), LocalRisk(s.Command))
 	return s, nil
 }
@@ -237,23 +238,13 @@ func validateCommand(cmd string) error {
 	return nil
 }
 
-// sanitizeExplanation strips terminal escape sequences, control characters,
-// and invisible format characters, flattening the explanation to a single line.
-func sanitizeExplanation(s string) string {
+// SanitizeDisplay strips terminal escape sequences, control characters, and
+// invisible format characters, flattens whitespace to a single line, and
+// caps the result to maxRunes runes.
+func SanitizeDisplay(s string, maxRunes int) string {
 	s = ansiRE.ReplaceAllString(s, "")
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch {
-		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
-			b.WriteByte(' ')
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			continue
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return strings.Join(strings.Fields(b.String()), " ")
+	s, _ = sanitizeText(s, maxRunes)
+	return strings.Join(strings.Fields(s), " ")
 }
 
 var fenceRE = regexp.MustCompile("(?s)^```[a-zA-Z]*\\s*(.*?)\\s*```$")
