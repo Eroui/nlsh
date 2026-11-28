@@ -7,10 +7,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -52,7 +54,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `nlsh: plain English -> shell command
 
 Usage:
-  nlsh suggest [--provider P] [--model M] [--format text|json|zsh] -- <request>
+  nlsh suggest [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <request>
   nlsh providers          list built-in providers
   nlsh config             show effective settings
   nlsh key set <provider> store an API key in the macOS Keychain
@@ -68,6 +70,7 @@ func cmdSuggest(args []string) error {
 	model := fs.String("model", "", "model name override")
 	format := fs.String("format", "text", "output: text, json or zsh")
 	timeout := fs.Duration("timeout", 45*time.Second, "request timeout")
+	dryRun := fs.Bool("dry-run", false, "print the exact request payload without calling the provider")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -76,6 +79,13 @@ func cmdSuggest(args []string) error {
 	cfg, err := config.Load(*prov, *model)
 	if err != nil {
 		return err
+	}
+	if *dryRun {
+		q := strings.TrimSpace(query)
+		if q == "" {
+			return fmt.Errorf("empty request")
+		}
+		return writeDryRun(os.Stdout, cfg, q, *format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
 	if err != nil {
@@ -113,6 +123,37 @@ func cmdSuggest(args []string) error {
 		}
 	}
 	return nil
+}
+
+func writeDryRun(w io.Writer, cfg config.Resolved, query, format string) error {
+	req := engine.BuildRequest(query, engine.GatherContext(cfg.SendDirListing))
+	endpoint, rawBody, err := provider.BuildPayload(cfg.ProviderName, cfg.Settings, req)
+	if err != nil {
+		return err
+	}
+	if format == "json" {
+		out := struct {
+			Provider       string          `json:"provider"`
+			URL            string          `json:"url"`
+			SendDirListing bool            `json:"send_dir_listing"`
+			Payload        json.RawMessage `json:"payload"`
+		}{
+			Provider:       cfg.ProviderName,
+			URL:            endpoint,
+			SendDirListing: cfg.SendDirListing,
+			Payload:        json.RawMessage(rawBody),
+		}
+		return json.NewEncoder(w).Encode(out)
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, rawBody, "", "  "); err != nil {
+		_, err = fmt.Fprintf(w, "POST %s\nprovider: %s  send_dir_listing: %v\n\n%s\n",
+			endpoint, cfg.ProviderName, cfg.SendDirListing, rawBody)
+		return err
+	}
+	_, err = fmt.Fprintf(w, "POST %s\nprovider: %s  send_dir_listing: %v\n\n%s\n",
+		endpoint, cfg.ProviderName, cfg.SendDirListing, pretty.String())
+	return err
 }
 
 func cmdProviders() {

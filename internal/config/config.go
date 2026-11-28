@@ -90,7 +90,7 @@ func Load(providerFlag, modelFlag string) (Resolved, error) {
 	s.Model = first(modelFlag, os.Getenv("NLSH_MODEL"), f.Model, s.Model)
 	s.APIKey = lookupKey(name, s.KeyEnv)
 
-	listing := true
+	listing := provider.IsLocalURL(s.BaseURL)
 	if f.SendDirListing != nil {
 		listing = *f.SendDirListing
 	}

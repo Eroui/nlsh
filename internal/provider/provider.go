@@ -6,8 +6,11 @@ package provider
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -104,5 +107,33 @@ func New(name string, s Settings) (Provider, error) {
 		return &OpenAICompat{name: name, s: s}, nil
 	default:
 		return nil, fmt.Errorf("provider %q: unknown kind %q (use \"anthropic\" or \"openai\")", name, s.Kind)
+	}
+}
+
+// IsLocalURL reports whether rawURL targets the local machine (localhost or a
+// loopback IP address). Malformed URLs return false.
+func IsLocalURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// BuildPayload builds the endpoint URL and JSON request body for the named
+// provider without checking API keys or making network calls.
+func BuildPayload(name string, s Settings, req Request) (string, []byte, error) {
+	switch s.Kind {
+	case "anthropic":
+		return (&Anthropic{name: name, s: s}).buildPayload(req)
+	case "openai", "":
+		return (&OpenAICompat{name: name, s: s}).buildPayload(req)
+	default:
+		return "", nil, fmt.Errorf("provider %q: unknown kind %q (use \"anthropic\" or \"openai\")", name, s.Kind)
 	}
 }

@@ -154,10 +154,30 @@ Rules:
 - risk = "danger" if it deletes/overwrites data, needs sudo, changes system settings, or force-pushes; "caution" if it modifies files or state; otherwise "safe".
 - If the request is not something a shell command can do, set "command" to "" and explain why in "explanation".`
 
+// shortenHome replaces a leading home directory path with "~" so the user's
+// local username and home path are not sent to providers.
+func shortenHome(path, home string) string {
+	if home == "" || home == "/" {
+		return path
+	}
+	home = strings.TrimRight(home, "/")
+	if path == home {
+		return "~"
+	}
+	if strings.HasPrefix(path, home+"/") {
+		return "~" + path[len(home):]
+	}
+	return path
+}
+
 // BuildRequest creates the model request for a query.
 func BuildRequest(query string, c Context) provider.Request {
 	var u strings.Builder
-	cwd, cwdShort := sanitizeText(c.Cwd, maxCwdLen)
+	rawCwd := c.Cwd
+	if home, err := os.UserHomeDir(); err == nil {
+		rawCwd = shortenHome(rawCwd, home)
+	}
+	cwd, cwdShort := sanitizeText(rawCwd, maxCwdLen)
 	cwdOut := strconv.Quote(cwd)
 	if cwdShort {
 		cwdOut += " (shortened)"

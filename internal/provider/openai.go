@@ -19,7 +19,7 @@ type OpenAICompat struct {
 
 func (o *OpenAICompat) Name() string { return o.name }
 
-func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error) {
+func (o *OpenAICompat) buildPayload(req Request) (string, []byte, error) {
 	type msg struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -36,9 +36,19 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 	for _, m := range req.Messages {
 		body.Messages = append(body.Messages, msg{m.Role, m.Content})
 	}
-	buf, _ := json.Marshal(body)
-
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return "", nil, err
+	}
 	url := strings.TrimRight(o.s.BaseURL, "/") + "/chat/completions"
+	return url, buf, nil
+}
+
+func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error) {
+	url, buf, err := o.buildPayload(req)
+	if err != nil {
+		return "", err
+	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
 		return "", err

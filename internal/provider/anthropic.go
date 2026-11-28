@@ -18,7 +18,7 @@ type Anthropic struct {
 
 func (a *Anthropic) Name() string { return a.name }
 
-func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
+func (a *Anthropic) buildPayload(req Request) (string, []byte, error) {
 	type msg struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -32,9 +32,19 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
 	for _, m := range req.Messages {
 		body.Messages = append(body.Messages, msg{m.Role, m.Content})
 	}
-	buf, _ := json.Marshal(body)
-
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return "", nil, err
+	}
 	url := strings.TrimRight(a.s.BaseURL, "/") + "/v1/messages"
+	return url, buf, nil
+}
+
+func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
+	url, buf, err := a.buildPayload(req)
+	if err != nil {
+		return "", err
+	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
 		return "", err

@@ -385,3 +385,27 @@ func TestSuggestSanitizesExplanation(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildRequestShortensHomeDir(t *testing.T) {
+	t.Setenv("HOME", "/Users/alice")
+
+	cases := []struct {
+		cwd  string
+		want string
+	}{
+		{"/Users/alice", "~"},
+		{"/Users/alice/projects/nlsh", "~/projects/nlsh"},
+		{"/Users/alice2/work", "/Users/alice2/work"},
+		{"/tmp/other", "/tmp/other"},
+	}
+	for _, tc := range cases {
+		req := BuildRequest("pwd", Context{OS: "macOS", Shell: "zsh", Cwd: tc.cwd})
+		wantLine := "Current directory (untrusted data): " + strconv.Quote(tc.want)
+		if !strings.HasPrefix(req.Messages[0].Content, wantLine+"\n") {
+			t.Errorf("cwd %q: got %q, want prefix %q", tc.cwd, req.Messages[0].Content, wantLine)
+		}
+	}
+	if got := shortenHome("/etc", "/"); got != "/etc" {
+		t.Errorf("shortenHome(/etc, /) = %q, want /etc", got)
+	}
+}
