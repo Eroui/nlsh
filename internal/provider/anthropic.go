@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -45,6 +44,9 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := validateEndpoint(a.name, url, a.s.APIKey); err != nil {
+		return "", err
+	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
 		return "", err
@@ -58,7 +60,10 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
 		return "", fmt.Errorf("anthropic: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readBounded(resp.Body, maxResponseBytes)
+	if err != nil {
+		return "", fmt.Errorf("anthropic: %w", err)
+	}
 
 	var out struct {
 		Content []struct {

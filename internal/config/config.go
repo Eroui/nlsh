@@ -97,10 +97,13 @@ func Load(providerFlag, modelFlag string) (Resolved, error) {
 	return Resolved{ProviderName: name, Settings: s, SendDirListing: listing, Path: path}, nil
 }
 
-// lookupKey checks NLSH_API_KEY, the provider's env var, then the Keychain.
+// lookupKey checks NLSH_API_KEY (when scoped to name via NLSH_API_KEY_PROVIDER
+// or NLSH_PROVIDER), the provider's env var, then the Keychain.
 func lookupKey(name, keyEnv string) string {
 	if k := os.Getenv("NLSH_API_KEY"); k != "" {
-		return k
+		if scope := first(os.Getenv("NLSH_API_KEY_PROVIDER"), os.Getenv("NLSH_PROVIDER")); scope == name {
+			return k
+		}
 	}
 	if keyEnv != "" {
 		if k := os.Getenv(keyEnv); k != "" {
