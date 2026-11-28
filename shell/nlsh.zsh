@@ -42,17 +42,46 @@ _nlsh_accept_line() {
     zle -M "nlsh: thinking about \"$query\"..."
     zle -R
 
-    local out rc
-    out=$(NLSH_SHELL=zsh command $NLSH_BIN suggest --format=zsh -- "$query" 2>&1)
-    rc=$?
+    local errfile
+    errfile=$(mktemp "${${TMPDIR:-/tmp}%/}/nlsh.err.XXXXXX") || {
+      zle -M 'nlsh: failed to create temp file'
+      return
+    }
+    local out rc err
+    {
+      out=$(NLSH_SHELL=zsh command $NLSH_BIN suggest --format=zsh -- "$query" 2>"$errfile")
+      rc=$?
+      err=$(<"$errfile")
+    } always {
+      command rm -f -- "$errfile"
+    }
     if (( rc != 0 )); then
-      zle -M "${out:-nlsh: failed (exit $rc)}"
+      local msg=${err:-${out:-nlsh: failed (exit $rc)}}
+      msg=${msg//$'\r'/}
+      msg=${msg//$'\n'/ }
+      msg=${msg//[[:cntrl:]]/}
+      zle -M "$msg"
       return
     fi
 
     local -a parts
     parts=("${(@0)out}")
+    if (( $#parts != 3 )); then
+      zle -M "nlsh: unexpected output format (got $#parts fields, want 3)"
+      return
+    fi
     local cmd=$parts[1] explain=$parts[2] risk=$parts[3]
+
+    if [[ $risk != (safe|caution|danger) ]]; then
+      zle -M 'nlsh: unexpected risk level'
+      return
+    fi
+
+    local cmd_check=${cmd//[$'\n\t']/}
+    if [[ $cmd_check == *[[:cntrl:]]* || $explain == *[[:cntrl:]]* ]]; then
+      zle -M 'nlsh: rejected output containing control characters'
+      return
+    fi
 
     if [[ -z $cmd ]]; then
       zle -M "nlsh: ${explain:-no command suggested}"
@@ -70,7 +99,8 @@ _nlsh_accept_line() {
     case $risk in
       danger)  tag='DANGER'; color='fg=red,bold' ;;
       caution) tag='caution'; color='fg=yellow' ;;
-      *)       tag='safe'; color='' ;;
+      safe)    tag='safe'; color='' ;;
+      *)       zle -M 'nlsh: unexpected risk level'; return ;;
     esac
     region_highlight=("${(@)region_highlight:#*nlsh*}")
     [[ -n $color ]] && region_highlight+=("0 $#BUFFER $color memo=nlsh")

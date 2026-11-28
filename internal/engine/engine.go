@@ -205,8 +205,55 @@ func Suggest(ctx context.Context, p provider.Provider, query string, c Context) 
 		return Suggestion{}, err
 	}
 	s := Parse(raw)
+	if err := validateCommand(s.Command); err != nil {
+		return Suggestion{}, err
+	}
+	s.Explanation = sanitizeExplanation(s.Explanation)
 	s.Risk = maxRisk(normalizeRisk(s.Risk), LocalRisk(s.Command))
 	return s, nil
+}
+
+// ansiRE strips 7-bit/8-bit CSI, OSC, DCS/SOS/PM/APC, and 2-byte ESC sequences.
+var ansiRE = regexp.MustCompile(
+	"\x1b\\[[0-?]*[ -/]*[@-~]" +
+		"|\u009b[0-?]*[ -/]*[@-~]" +
+		"|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\|$)" +
+		"|\x1b[PX^_][^\x1b]*(?:\x1b\\\\|$)" +
+		"|\x1b[@-Z\\\\-_]",
+)
+
+// validateCommand rejects disallowed control and invisible format characters
+// (allowing newline and tab) that could spoof terminal display or corrupt
+// widget framing.
+func validateCommand(cmd string) error {
+	for _, r := range cmd {
+		if r == '\n' || r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return fmt.Errorf("suggested command contains disallowed control character (%U)", r)
+		}
+	}
+	return nil
+}
+
+// sanitizeExplanation strips terminal escape sequences, control characters,
+// and invisible format characters, flattening the explanation to a single line.
+func sanitizeExplanation(s string) string {
+	s = ansiRE.ReplaceAllString(s, "")
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
+			b.WriteByte(' ')
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 var fenceRE = regexp.MustCompile("(?s)^```[a-zA-Z]*\\s*(.*?)\\s*```$")

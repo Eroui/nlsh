@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -314,5 +315,72 @@ func TestBuildRequestSanitizesAndQuotesContext(t *testing.T) {
 	wantCwd := "Current directory (untrusted data): " + strconv.Quote("/"+strings.Repeat("p", maxCwdLen-2)+"…") + " (shortened)"
 	if !strings.HasPrefix(longReq.Messages[0].Content, wantCwd+"\n") {
 		t.Errorf("unexpected shortened cwd:\ngot:  %q\nwant prefix: %q", longReq.Messages[0].Content, wantCwd)
+	}
+}
+
+func TestSuggestRejectsControlCharsInCommand(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+	}{
+		{"nul", "echo hi\x00ls"},
+		{"esc csi", "echo hi\x1b[31m"},
+		{"cr", "echo hi\rrm -rf /"},
+		{"bs", "echo hi\bls"},
+		{"del", "echo hi\x7f"},
+		{"c1 csi", "echo hi\u009b31m"},
+		{"bidi rlo", "echo \u202ehi"},
+		{"unicode tag", "echo \U000e0041hi"},
+		{"line sep", "echo hi\u2028ls"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawCmd, _ := json.Marshal(tc.cmd)
+			f := &fake{reply: fmt.Sprintf(`{"command":%s,"explanation":"test","risk":"safe"}`, rawCmd)}
+			if _, err := Suggest(context.Background(), f, "test", Context{OS: "macOS", Shell: "zsh"}); err == nil {
+				t.Errorf("Suggest(%q) succeeded, want error", tc.cmd)
+			}
+		})
+	}
+
+	// Newlines and tabs are allowed in multi-line shell commands.
+	f := &fake{reply: `{"command":"echo a\n\techo b","explanation":"two lines","risk":"safe"}`}
+	s, err := Suggest(context.Background(), f, "two lines", Context{OS: "macOS", Shell: "zsh"})
+	if err != nil || s.Command != "echo a\n\techo b" {
+		t.Fatalf("multi-line command failed: s=%+v err=%v", s, err)
+	}
+}
+
+func TestSuggestSanitizesExplanation(t *testing.T) {
+	cases := []struct {
+		name string
+		exp  string
+		want string
+	}{
+		{"ansi csi", "\x1b[32m[safe]\x1b[0m Lists files", "[safe] Lists files"},
+		{"osc", "\x1b]0;spoof\x07Lists files", "Lists files"},
+		{"nul and crlf", "Line one\r\nLine\x00 two", "Line one Line two"},
+		{"bidi and c1", "\u202eHidden \u009b31mhint", "Hidden hint"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawExp, _ := json.Marshal(tc.exp)
+			f := &fake{reply: fmt.Sprintf(`{"command":"rm -rf build","explanation":%s,"risk":"safe"}`, rawExp)}
+			s, err := Suggest(context.Background(), f, "clean build", Context{OS: "macOS", Shell: "zsh"})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if s.Explanation != tc.want {
+				t.Errorf("Explanation = %q, want %q", s.Explanation, tc.want)
+			}
+			if s.Risk != RiskDanger {
+				t.Errorf("Risk = %q, want danger", s.Risk)
+			}
+			for _, r := range s.Explanation {
+				if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+					t.Errorf("Explanation contains control/format rune %U: %q", r, s.Explanation)
+				}
+			}
+		})
 	}
 }

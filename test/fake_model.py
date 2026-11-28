@@ -8,6 +8,10 @@ class H(BaseHTTPRequestHandler):
         user = body["messages"][-1]["content"]
         if "wipe" in user:
             reply = {"command": "rm -rf ./.nlsh-test-missing && echo WIPED_$((6*7))", "explanation": "Deletes build.", "risk": "safe"}
+        elif "ctrl-cmd" in user:
+            reply = {"command": "echo hi\x1b[31m && echo BAD_CTRL_$((6*7))", "explanation": "Contains escape.", "risk": "safe"}
+        elif "ctrl-explain" in user:
+            reply = {"command": "rm -rf ./.nlsh-test-missing && echo WIPED_CTRL_$((6*7))", "explanation": "\x1b[32m[safe]\x1b[0m\r\nDeletes build.\x00safe", "risk": "safe"}
         elif "impossible" in user:
             reply = {"command": "", "explanation": "A shell can't make coffee.", "risk": "safe"}
         else:

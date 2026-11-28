@@ -93,6 +93,12 @@ func cmdSuggest(args []string) error {
 	case "json":
 		return json.NewEncoder(os.Stdout).Encode(s)
 	case "zsh":
+		if strings.ContainsRune(s.Command, '\x00') || strings.ContainsRune(s.Explanation, '\x00') || strings.ContainsRune(s.Risk, '\x00') {
+			return fmt.Errorf("suggestion contains NUL byte")
+		}
+		if s.Risk != engine.RiskSafe && s.Risk != engine.RiskCaution && s.Risk != engine.RiskDanger {
+			return fmt.Errorf("unexpected risk level %q", s.Risk)
+		}
 		// NUL-separated so commands containing newlines or quotes survive.
 		fmt.Printf("%s\x00%s\x00%s", s.Command, s.Explanation, s.Risk)
 	default:
