@@ -95,7 +95,7 @@ Settings live in `~/.config/nlsh/config.json`. Every field is optional.
 | --- | --- |
 | `provider` | Which backend to use (default `ollama`). |
 | `model` | Override the provider's default model. |
-| `send_dir_listing` | Send the names of up to 60 visible entries in the current folder so the model can refer to your files; hidden (dot) entries are never sent and long names are shortened (default `true`). |
+| `send_dir_listing` | Send the names of up to 60 visible entries in the current folder so the model can refer to your files; defaults to `true` for local providers (`localhost`/loopback) and `false` for cloud providers. Hidden (dot) entries are never sent and long names are shortened. |
 | `providers` | Override a built-in provider, or add your own (below). |
 
 **Add any OpenAI-compatible endpoint** (LM Studio, a self-hosted server, etc.):
@@ -146,15 +146,20 @@ The zsh `?` prefix is one frontend. The same engine is available as a CLI:
 nlsh suggest -- find files bigger than 100MB      # prints the command
 nlsh suggest --format=json -- list docker containers
 nlsh suggest --provider groq --model llama-3.1-8b-instant -- show disk usage
+nlsh suggest --dry-run -- show disk usage         # show exact payload without calling the model
 ```
 
 ## Privacy
 
-Each request sends only: your request text, the current folder path, the
-names (not contents) of up to 60 visible entries in it (hidden dot entries
-are never sent, and long names are shortened), your OS and your shell.
-With Ollama, nothing leaves your machine. Set `"send_dir_listing": false`
-to stop sending file names.
+Each request sends only: your request text, the current folder path (with your
+home directory replaced by `~`), your OS and your shell, plus — when enabled —
+the names (not contents) of up to 60 visible entries in the folder (hidden dot
+entries are never sent, and long names are shortened). Folder listings default
+to on only for local providers (`localhost`/loopback) and off for cloud
+providers unless `"send_dir_listing": true` is explicitly set. With Ollama,
+nothing leaves your machine. Set `"send_dir_listing": false` to disable folder
+listings everywhere, or run `nlsh suggest --dry-run -- <request>` to inspect
+the exact payload before sending.
 
 ## How it's built
 

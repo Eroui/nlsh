@@ -385,3 +385,42 @@ func TestSuggestSanitizesExplanation(t *testing.T) {
 		})
 	}
 }
+
+func TestShortenHome(t *testing.T) {
+	cases := []struct {
+		path string
+		home string
+		want string
+	}{
+		{"/Users/alice", "/Users/alice", "~"},
+		{"/Users/alice/projects/nlsh", "/Users/alice", "~/projects/nlsh"},
+		{"/Users/alice/projects/nlsh", "/Users/alice/", "~/projects/nlsh"},
+		{"/Users/alice2/work", "/Users/alice", "/Users/alice2/work"},
+		{"/tmp/other", "/Users/alice", "/tmp/other"},
+		{"/etc", "/", "/etc"},
+		{"/etc", "", "/etc"},
+	}
+	for _, tc := range cases {
+		if got := shortenHome(tc.path, tc.home); got != tc.want {
+			t.Errorf("shortenHome(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
+		}
+	}
+}
+
+func TestGatherContextShortensHomeDir(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(home, "proj")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Chdir(work)
+
+	c := GatherContext(false)
+	if c.Cwd != "~/proj" {
+		t.Errorf("GatherContext(false).Cwd = %q, want ~/proj", c.Cwd)
+	}
+}
