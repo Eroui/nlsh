@@ -283,7 +283,8 @@ func caution(pattern string) rule { return rule{regexp.MustCompile(pattern), Ris
 
 var rules = []rule{
 	// Privilege escalation
-	danger(cmdStart + `(env\s+|command\s+|xargs\s+)?` + pathPrefix + `(sudo|doas|pkexec|su)\b`),
+	danger(`(` + cmdStart + `|\s)` + pathPrefix + `(sudo|doas|pkexec)\b`),
+	danger(cmdStart + `(env\s+|command\s+|xargs\s+)?` + pathPrefix + `su\b`),
 
 	// Remote code execution and reverse shells
 	danger(`(?s)\b(curl|wget)\b[^;&]*\|\s*(sudo\s+|env\s+)?` + pathPrefix + execTargets + `\b`),

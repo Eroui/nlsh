@@ -62,12 +62,16 @@ func TestLocalRisk(t *testing.T) {
 		{"safe ssh login", "ssh host", RiskSafe},
 		{"safe bare mount", "mount", RiskSafe},
 		{"safe echo apostrophe", `echo "don't worry"`, RiskSafe},
-		{"safe echo sudo word", `echo "sudo is a tool"`, RiskSafe},
+		{"safe echo su word", `echo "su is short"`, RiskSafe},
 
 		// Privilege escalation
 		{"danger sudo", "sudo port install x", RiskDanger},
 		{"danger abs sudo", "/usr/bin/sudo ls", RiskDanger},
 		{"danger newline sudo", "echo hi\nsudo ls", RiskDanger},
+		{"danger time sudo", "time sudo ls", RiskDanger},
+		{"danger watch sudo", "watch sudo ls", RiskDanger},
+		{"danger bang sudo", "! sudo ls", RiskDanger},
+		{"danger nohup sudo", "nohup sudo rm x", RiskDanger},
 		{"danger doas reboot", "doas reboot", RiskDanger},
 		{"danger su", "su - root", RiskDanger},
 
