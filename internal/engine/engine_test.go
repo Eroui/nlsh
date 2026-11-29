@@ -361,7 +361,7 @@ func TestSuggestSanitizesExplanation(t *testing.T) {
 		{"osc", "\x1b]0;spoof\x07Lists files", "Lists files"},
 		{"nul and crlf", "Line one\r\nLine\x00 two", "Line one Line two"},
 		{"bidi and c1", "\u202eHidden \u009b31mhint", "Hidden hint"},
-		{"long explanation", strings.Repeat("x", 400), strings.Repeat("x", maxExplanationLen-1) + "…"},
+		{"long explanation", strings.Repeat("x", 400), strings.Repeat("x", maxSuggestExplanationLen-1) + "…"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,5 +492,55 @@ func TestExplainEmptyAndBadReply(t *testing.T) {
 	f := &fake{reply: `{"explanation":"\u001b[31m\u0000","risk":"safe"}`}
 	if _, err := Explain(context.Background(), f, "ls", Context{}); err == nil {
 		t.Fatal("want error when explanation is empty after sanitization")
+	}
+}
+
+func TestExplainRejectsTooLongCommand(t *testing.T) {
+	tooLong := strings.Repeat("x", MaxExplainCmdLen+1)
+	f := &fake{}
+	_, err := Explain(context.Background(), f, tooLong, Context{})
+	if err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("expected length error, got %v", err)
+	}
+	if len(f.got.Messages) != 0 {
+		t.Fatal("provider should not be called when command exceeds MaxExplainCmdLen")
+	}
+
+	req := BuildExplainRequest(tooLong, Context{OS: "macOS", Shell: "zsh"})
+	msg := req.Messages[0].Content
+	want := strconv.Quote(strings.Repeat("x", MaxExplainCmdLen-1)+"…") + " (shortened)"
+	if !strings.Contains(msg, want) {
+		t.Errorf("BuildExplainRequest did not cap and mark shortened command")
+	}
+}
+
+func TestBuildExplainRequestMasksSecrets(t *testing.T) {
+	cmd := `AWS_SECRET_ACCESS_KEY=topsecret API_TOKEN="tok123" mysql -u root -pMyPass mydb && curl -X POST -H "Authorization: Bearer secretjwt" https://api.example.com`
+	f := &fake{reply: `{"explanation":"Runs API and mysql.","risk":"safe"}`}
+	e, err := Explain(context.Background(), f, cmd, Context{OS: "macOS", Shell: "zsh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := f.got.Messages[0].Content
+	for _, secret := range []string{"topsecret", "tok123", "MyPass", "secretjwt"} {
+		if strings.Contains(sent, secret) {
+			t.Errorf("secret %q leaked into explain request:\n%s", secret, sent)
+		}
+	}
+	for _, masked := range []string{
+		"AWS_SECRET_ACCESS_KEY=[REDACTED]",
+		"API_TOKEN=[REDACTED]",
+		"-p[REDACTED]",
+		"Bearer [REDACTED]",
+	} {
+		if !strings.Contains(sent, masked) {
+			t.Errorf("expected %q in explain request:\n%s", masked, sent)
+		}
+	}
+	if e.Command != cmd {
+		t.Errorf("Explain modified returned Command: %q", e.Command)
+	}
+	if e.Risk != RiskDanger {
+		t.Errorf("Risk = %q, want %q from LocalRisk on unmasked command", e.Risk, RiskDanger)
 	}
 }

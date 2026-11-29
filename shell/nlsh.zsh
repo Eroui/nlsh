@@ -116,11 +116,17 @@ _nlsh_run_explain() {
   _nlsh_present "$orig" "$cmd" "$explain" "$risk" "$replace_buf"
 }
 
+# Strip leading and trailing whitespace from $1 into $REPLY.
+_nlsh_trim() {
+  REPLY=${1#"${1%%[![:space:]]*}"}
+  REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
+}
+
 _nlsh_accept_line() {
   if (( ! _nlsh_active )) && [[ $BUFFER == '??'* ]]; then
-    local cmd=${BUFFER#\?\?}
-    cmd=${cmd#"${cmd%%[![:space:]]*}"}
-    cmd=${cmd%"${cmd##*[![:space:]]}"}
+    local REPLY
+    _nlsh_trim "${BUFFER#\?\?}"
+    local cmd=$REPLY
     if [[ -z $cmd ]]; then
       zle -M 'nlsh: type a command after "??", e.g.  ?? rm -rf ./build'
       return
@@ -130,9 +136,10 @@ _nlsh_accept_line() {
   fi
 
   if (( ! _nlsh_active )) && [[ $BUFFER == '?'* ]]; then
-    local query=${BUFFER#\?}
-    query=${query#"${query%%[![:space:]]*}"}   # trim leading spaces
-    if [[ -z ${query//[[:space:]]/} ]]; then
+    local REPLY
+    _nlsh_trim "${BUFFER#\?}"
+    local query=$REPLY
+    if [[ -z $query ]]; then
       zle -M 'nlsh: type a request after "?", e.g.  ? show the 5 biggest files here'
       return
     fi
@@ -190,13 +197,14 @@ _nlsh_accept_line() {
 _nlsh_explain() {
   local orig=$BUFFER
   (( _nlsh_active )) && orig=$_nlsh_original
-  local cmd=$BUFFER replace_buf=0
+  local raw=$BUFFER replace_buf=0
   if [[ $BUFFER == '??'* ]]; then
-    cmd=${BUFFER#\?\?}
+    raw=${BUFFER#\?\?}
     replace_buf=1
   fi
-  cmd=${cmd#"${cmd%%[![:space:]]*}"}
-  cmd=${cmd%"${cmd##*[![:space:]]}"}
+  local REPLY
+  _nlsh_trim "$raw"
+  local cmd=$REPLY
   if [[ -z $cmd ]]; then
     zle -M 'nlsh: type a command first to explain it'
     return
@@ -230,8 +238,9 @@ bindkey -M viins '^[' _nlsh_escape
 
 # Default key binding to explain the current buffer without touching it.
 # Override with NLSH_EXPLAIN_KEY (set to "" to disable).
-local _nlsh_explain_key=${NLSH_EXPLAIN_KEY-^X?}
-if [[ -n $_nlsh_explain_key ]]; then
-  bindkey -M emacs "$_nlsh_explain_key" _nlsh_explain
-  bindkey -M viins "$_nlsh_explain_key" _nlsh_explain
-fi
+() {
+  local key=${NLSH_EXPLAIN_KEY-'^X?'}
+  [[ -n $key ]] || return
+  bindkey -M emacs "$key" _nlsh_explain
+  bindkey -M viins "$key" _nlsh_explain
+}

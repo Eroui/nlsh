@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"nlsh/internal/config"
 	"nlsh/internal/engine"
@@ -161,6 +162,9 @@ func cmdExplain(args []string) error {
 		c := strings.TrimSpace(o.arg)
 		if c == "" {
 			return fmt.Errorf("empty command")
+		}
+		if n := utf8.RuneCountInString(c); n > engine.MaxExplainCmdLen {
+			return fmt.Errorf("command too long to explain (%d characters, max %d)", n, engine.MaxExplainCmdLen)
 		}
 		req := engine.BuildExplainRequest(c, engine.GatherContext(false))
 		return writeDryRun(os.Stdout, cfg, req, false, o.format)

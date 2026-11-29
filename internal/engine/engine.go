@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"nlsh/internal/provider"
 )
@@ -25,11 +26,12 @@ const (
 )
 
 const (
-	maxDirEntries     = 60
-	maxEntryNameLen   = 80
-	maxCwdLen         = 256
-	maxExplanationLen = 300
-	maxExplainLen     = 500
+	maxDirEntries            = 60
+	maxEntryNameLen          = 80
+	maxCwdLen                = 256
+	maxSuggestExplanationLen = 300  // max length of one-line explanation for ? suggestions
+	maxExplainOutputLen      = 500  // max length of explanation returned for ?? explain
+	MaxExplainCmdLen         = 2000 // max length of command sent to the model for ?? explain
 )
 
 // Context describes where the command will run.
@@ -237,13 +239,39 @@ func BuildRequest(query string, c Context) provider.Request {
 	}
 }
 
+var secretMaskRules = []struct {
+	re   *regexp.Regexp
+	repl string
+}{
+	{regexp.MustCompile(`(?i)\b(Bearer\s+)[^\s"'` + "`" + `]+`), `${1}[REDACTED]`},
+	{regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD)=)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
+	{regexp.MustCompile(`(\bmysql\b[^\n;&|]*\s-p)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
+}
+
+func maskSecrets(cmd string) string {
+	s := cmd
+	for _, mr := range secretMaskRules {
+		s = mr.re.ReplaceAllString(s, mr.repl)
+	}
+	return s
+}
+
 // BuildExplainRequest creates the model request to explain an existing shell command.
 func BuildExplainRequest(cmd string, c Context) provider.Request {
 	var u strings.Builder
 	if c.Cwd != "" {
 		u.WriteString(formatCwdLine(c.Cwd))
 	}
-	fmt.Fprintf(&u, "Command to explain (untrusted data): %s", strconv.Quote(cmd))
+	masked := maskSecrets(cmd)
+	short := false
+	if runes := []rune(masked); len(runes) > MaxExplainCmdLen {
+		masked = string(runes[:MaxExplainCmdLen-1]) + "…"
+		short = true
+	}
+	fmt.Fprintf(&u, "Command to explain (untrusted data): %s", strconv.Quote(masked))
+	if short {
+		u.WriteString(" (shortened)")
+	}
 	return provider.Request{
 		System:    fmt.Sprintf(explainSystemPrompt, c.Shell, c.OS),
 		Messages:  []provider.Message{{Role: "user", Content: u.String()}},
@@ -265,7 +293,7 @@ func Suggest(ctx context.Context, p provider.Provider, query string, c Context) 
 	if err := validateCommand(s.Command); err != nil {
 		return Suggestion{}, err
 	}
-	s.Explanation = SanitizeDisplay(s.Explanation, maxExplanationLen)
+	s.Explanation = SanitizeDisplay(s.Explanation, maxSuggestExplanationLen)
 	s.Risk = maxRisk(normalizeRisk(s.Risk), LocalRisk(s.Command))
 	return s, nil
 }
@@ -276,13 +304,16 @@ func Explain(ctx context.Context, p provider.Provider, cmd string, c Context) (E
 	if cmd == "" {
 		return Explanation{}, fmt.Errorf("empty command")
 	}
+	if n := utf8.RuneCountInString(cmd); n > MaxExplainCmdLen {
+		return Explanation{}, fmt.Errorf("command too long to explain (%d characters, max %d)", n, MaxExplainCmdLen)
+	}
 	raw, err := p.Complete(ctx, BuildExplainRequest(cmd, c))
 	if err != nil {
 		return Explanation{}, err
 	}
 	e := ParseExplanation(raw)
 	e.Command = cmd
-	e.Explanation = SanitizeDisplay(e.Explanation, maxExplainLen)
+	e.Explanation = SanitizeDisplay(e.Explanation, maxExplainOutputLen)
 	if e.Explanation == "" {
 		return Explanation{}, fmt.Errorf("empty explanation")
 	}

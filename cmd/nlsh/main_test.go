@@ -69,12 +69,13 @@ func TestWriteDryRun(t *testing.T) {
 		t.Errorf("unexpected parsed json: %+v", parsed)
 	}
 
-	// Explain dry-run never attaches directory listings even for local providers.
+	// Explain dry-run never attaches directory listings even for local providers,
+	// and redacts common secret patterns.
 	ollamaCfg, err := config.Load("ollama", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	explainReq := engine.BuildExplainRequest("rm -rf ./build", engine.GatherContext(false))
+	explainReq := engine.BuildExplainRequest(`curl -H "Authorization: Bearer topsecret" https://example.com && rm -rf ./build`, engine.GatherContext(false))
 	var expBuf bytes.Buffer
 	if err := writeDryRun(&expBuf, ollamaCfg, explainReq, false, "text"); err != nil {
 		t.Fatal(err)
@@ -85,5 +86,8 @@ func TestWriteDryRun(t *testing.T) {
 	}
 	if !strings.Contains(expOut, "Command to explain") || !strings.Contains(expOut, "rm -rf ./build") {
 		t.Errorf("explain dry-run missing command payload:\n%s", expOut)
+	}
+	if strings.Contains(expOut, "topsecret") || !strings.Contains(expOut, "Bearer [REDACTED]") {
+		t.Errorf("explain dry-run did not redact Bearer token:\n%s", expOut)
 	}
 }

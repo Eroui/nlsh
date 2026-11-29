@@ -172,10 +172,16 @@ home directory replaced by `~`), your OS and your shell, plus â€” when enabled â
 the names (not contents) of up to 60 visible entries in the folder (hidden dot
 entries are never sent, and long names are shortened). Folder listings default
 to on only for local providers (`localhost`/loopback) and off for cloud
-providers unless `"send_dir_listing": true` is explicitly set. With Ollama,
-nothing leaves your machine. Set `"send_dir_listing": false` to disable folder
-listings everywhere, or run `nlsh suggest --dry-run -- <request>` to inspect
-the exact payload before sending.
+providers unless `"send_dir_listing": true` is explicitly set. `?? <command>`
+and `Ctrl+X ?` do not send folder listings, but they send the command text
+itself to the active provider; common secret patterns (`Bearer` tokens,
+`*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=` values, and `mysql -p...`) are
+redacted before sending and commands longer than 2,000 characters are refused,
+but you should still avoid explaining lines containing secrets with a cloud
+provider. With Ollama, nothing leaves your machine. Set
+`"send_dir_listing": false` to disable folder listings everywhere, or run
+`nlsh suggest --dry-run -- <request>` / `nlsh explain --dry-run -- <command>`
+to inspect the exact payload before sending.
 
 ## How it's built
 
