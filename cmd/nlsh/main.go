@@ -182,6 +182,8 @@ func cmdConfig() error {
 	key := "not set"
 	if cfg.Settings.APIKey != "" {
 		key = "set"
+	} else if cfg.Settings.KeyHint != "" {
+		key = "not set (" + cfg.Settings.KeyHint + ")"
 	}
 	fmt.Printf("config file:      %s\nprovider:         %s\nmodel:            %s\nbase url:         %s\napi key:          %s\nsend dir listing: %v\n",
 		cfg.Path, cfg.ProviderName, cfg.Settings.Model, cfg.Settings.BaseURL, key, cfg.SendDirListing)

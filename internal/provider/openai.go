@@ -48,6 +48,7 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 	if err != nil {
 		return "", err
 	}
+	// Defence in depth: re-check the final request URL even though New validates BaseURL.
 	if err := validateEndpoint(o.name, url, o.s.APIKey); err != nil {
 		return "", err
 	}

@@ -132,9 +132,11 @@ add `"key_env": "MY_KEY_VAR"` and `"need_key": true`, or store the key with
 
 Check what's in effect with `nlsh config`. Keys are looked up in this
 order: scoped `NLSH_API_KEY`, the provider's own env var, then the Keychain
-(service `nlsh`, account = provider name). API keys are only sent over `https`
-(or plain `http` to `localhost`/loopback), and cross-host redirects are refused.
-Remove a stored key with `nlsh key delete <provider>`.
+(service `nlsh`, account = provider name). `NLSH_API_KEY` scoping uses
+`NLSH_API_KEY_PROVIDER` or `NLSH_PROVIDER` and does not inherit the `provider`
+field from `config.json`. API keys are only sent over `https` (or plain `http`
+to `localhost`/loopback), and cross-host redirects are refused. Remove a stored
+key with `nlsh key delete <provider>`.
 
 **Snappier Esc:** zsh waits `KEYTIMEOUT` (0.4 s by default) after Esc so
 arrow keys and Alt shortcuts keep working. Add `KEYTIMEOUT=10` to

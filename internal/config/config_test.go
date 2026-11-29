@@ -3,7 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"nlsh/internal/provider"
 )
 
 func TestSendDirListingDefaults(t *testing.T) {
@@ -80,13 +83,19 @@ func TestAPIKeyScoping(t *testing.T) {
 	t.Setenv("NLSH_API_KEY_PROVIDER", "")
 	t.Setenv("GROQ_API_KEY", "")
 
-	// Unscoped NLSH_API_KEY must not be sent to any provider.
+	// Unscoped NLSH_API_KEY must not be sent to any provider and explains why.
 	cfg, err := Load("groq", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Settings.APIKey != "" {
 		t.Errorf("unscoped NLSH_API_KEY = %q, want empty", cfg.Settings.APIKey)
+	}
+	if !strings.Contains(cfg.Settings.KeyHint, "unscoped") || !strings.Contains(cfg.Settings.KeyHint, "NLSH_API_KEY_PROVIDER=groq") {
+		t.Errorf("unscoped KeyHint = %q, want unscoped hint", cfg.Settings.KeyHint)
+	}
+	if _, err := provider.New(cfg.ProviderName, cfg.Settings); err == nil || !strings.Contains(err.Error(), "NLSH_API_KEY is set but unscoped; set NLSH_API_KEY_PROVIDER=groq") {
+		t.Errorf("provider.New err = %v, want unscoped hint", err)
 	}
 
 	// NLSH_PROVIDER scopes NLSH_API_KEY to that provider.
@@ -95,20 +104,29 @@ func TestAPIKeyScoping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ProviderName != "groq" || cfg.Settings.APIKey != "sk-generic" {
-		t.Errorf("scoped via NLSH_PROVIDER: provider=%q key=%q", cfg.ProviderName, cfg.Settings.APIKey)
+	if cfg.ProviderName != "groq" || cfg.Settings.APIKey != "sk-generic" || cfg.Settings.KeyHint != "" {
+		t.Errorf("scoped via NLSH_PROVIDER: provider=%q key=%q hint=%q", cfg.ProviderName, cfg.Settings.APIKey, cfg.Settings.KeyHint)
 	}
 
-	// Switching provider via flag must not send another provider's scoped key;
-	// provider-specific env var still works.
+	// Switching provider via flag must not send another provider's scoped key,
+	// and surfaces the mismatch if no provider-specific key is set.
 	t.Setenv("NLSH_PROVIDER", "anthropic")
+	cfg, err = Load("groq", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.New(cfg.ProviderName, cfg.Settings); err == nil || !strings.Contains(err.Error(), `NLSH_API_KEY is set but scoped to "anthropic"; set NLSH_API_KEY_PROVIDER=groq`) {
+		t.Errorf("provider.New mismatch err = %v", err)
+	}
+
+	// Provider-specific env var still works and clears KeyHint.
 	t.Setenv("GROQ_API_KEY", "sk-groq")
 	cfg, err = Load("groq", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Settings.APIKey != "sk-groq" {
-		t.Errorf("provider flag override got key=%q, want sk-groq", cfg.Settings.APIKey)
+	if cfg.Settings.APIKey != "sk-groq" || cfg.Settings.KeyHint != "" {
+		t.Errorf("provider flag override got key=%q hint=%q, want sk-groq and empty hint", cfg.Settings.APIKey, cfg.Settings.KeyHint)
 	}
 
 	// NLSH_API_KEY_PROVIDER explicitly scopes NLSH_API_KEY over NLSH_PROVIDER.
@@ -117,7 +135,7 @@ func TestAPIKeyScoping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Settings.APIKey != "sk-generic" {
-		t.Errorf("scoped via NLSH_API_KEY_PROVIDER got key=%q, want sk-generic", cfg.Settings.APIKey)
+	if cfg.Settings.APIKey != "sk-generic" || cfg.Settings.KeyHint != "" {
+		t.Errorf("scoped via NLSH_API_KEY_PROVIDER got key=%q hint=%q", cfg.Settings.APIKey, cfg.Settings.KeyHint)
 	}
 }

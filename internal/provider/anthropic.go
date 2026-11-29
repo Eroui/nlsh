@@ -44,6 +44,7 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Defence in depth: re-check the final request URL even though New validates BaseURL.
 	if err := validateEndpoint(a.name, url, a.s.APIKey); err != nil {
 		return "", err
 	}

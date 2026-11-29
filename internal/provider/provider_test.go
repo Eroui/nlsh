@@ -73,6 +73,11 @@ func TestMissingKey(t *testing.T) {
 	if _, err := New("groq", Presets["groq"].Settings); err == nil {
 		t.Fatal("want missing key error")
 	}
+	s := Presets["groq"].Settings
+	s.KeyHint = "NLSH_API_KEY is set but unscoped; set NLSH_API_KEY_PROVIDER=groq"
+	if _, err := New("groq", s); err == nil || !strings.Contains(err.Error(), "("+s.KeyHint+")") {
+		t.Fatalf("expected hint in missing key error, got %v", err)
+	}
 }
 
 func TestIsLocalURL(t *testing.T) {

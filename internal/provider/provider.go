@@ -42,6 +42,7 @@ type Settings struct {
 	Model   string
 	APIKey  string
 	KeyEnv  string // env var the key is normally read from (informational)
+	KeyHint string // optional note appended to the missing-key error
 	NeedKey bool
 }
 
@@ -165,6 +166,9 @@ func New(name string, s Settings) (Provider, error) {
 		hint := s.KeyEnv
 		if hint == "" {
 			hint = "an API key"
+		}
+		if s.KeyHint != "" {
+			return nil, fmt.Errorf("provider %q needs an API key: set %s or run `nlsh key set %s` (%s)", name, hint, name, s.KeyHint)
 		}
 		return nil, fmt.Errorf("provider %q needs an API key: set %s or run `nlsh key set %s`", name, hint, name)
 	}
