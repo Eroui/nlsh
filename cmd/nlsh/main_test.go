@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"nlsh/internal/config"
+	"nlsh/internal/engine"
 )
 
 func TestWriteDryRun(t *testing.T) {
@@ -31,9 +32,10 @@ func TestWriteDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := engine.BuildRequest("list files", engine.GatherContext(cfg.SendDirListing))
 
 	var txt bytes.Buffer
-	if err := writeDryRun(&txt, cfg, "list files", "text"); err != nil {
+	if err := writeDryRun(&txt, cfg, req, cfg.SendDirListing, "text"); err != nil {
 		t.Fatal(err)
 	}
 	out := txt.String()
@@ -51,7 +53,7 @@ func TestWriteDryRun(t *testing.T) {
 	}
 
 	var js bytes.Buffer
-	if err := writeDryRun(&js, cfg, "list files", "json"); err != nil {
+	if err := writeDryRun(&js, cfg, req, cfg.SendDirListing, "json"); err != nil {
 		t.Fatal(err)
 	}
 	var parsed struct {
@@ -65,5 +67,23 @@ func TestWriteDryRun(t *testing.T) {
 	}
 	if parsed.Provider != "groq" || parsed.SendDirListing || parsed.URL != "https://api.groq.com/openai/v1/chat/completions" || len(parsed.Payload) == 0 {
 		t.Errorf("unexpected parsed json: %+v", parsed)
+	}
+
+	// Explain dry-run never attaches directory listings even for local providers.
+	ollamaCfg, err := config.Load("ollama", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explainReq := engine.BuildExplainRequest("rm -rf ./build", engine.GatherContext(false))
+	var expBuf bytes.Buffer
+	if err := writeDryRun(&expBuf, ollamaCfg, explainReq, false, "text"); err != nil {
+		t.Fatal(err)
+	}
+	expOut := expBuf.String()
+	if !strings.Contains(expOut, "send_dir_listing: false") || strings.Contains(expOut, "secret_file.txt") {
+		t.Errorf("explain dry-run leaked directory listing:\n%s", expOut)
+	}
+	if !strings.Contains(expOut, "Command to explain") || !strings.Contains(expOut, "rm -rf ./build") {
+		t.Errorf("explain dry-run missing command payload:\n%s", expOut)
 	}
 }

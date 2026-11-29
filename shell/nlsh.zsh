@@ -1,6 +1,8 @@
-# nlsh zsh integration: type "? <what you want>" and press Enter.
-# The line is replaced by a suggested command. Enter runs it, Esc cancels
-# (puts your request back so you can rephrase). Nothing runs on its own.
+# nlsh zsh integration:
+#   - "? <what you want>" + Enter replaces the line with a suggested command.
+#   - "?? <command>" + Enter (or Ctrl+X ? on any typed line) explains it and
+#     flags its risk.
+# Enter runs it, Esc cancels (restores your original line). Nothing runs on its own.
 #
 # Enable by adding this to ~/.zshrc:
 #   source /path/to/terminal/shell/nlsh.zsh
@@ -13,7 +15,7 @@ if [[ -z $NLSH_BIN ]]; then
   [[ -x $NLSH_BIN ]] || NLSH_BIN=nlsh
 fi
 
-typeset -g _nlsh_original='' _nlsh_risk=''
+typeset -g _nlsh_original='' _nlsh_risk='' _nlsh_reply=''
 typeset -gi _nlsh_active=0
 
 _nlsh_reset() {
@@ -24,13 +26,109 @@ _nlsh_reset() {
 }
 
 # Throw away keys typed while waiting for the model, so an impatient extra
-# Enter can't run a suggestion the user hasn't seen yet.
+# Enter can't run a command the user hasn't seen yet.
 _nlsh_drain_typeahead() {
   local _k
   while read -t 0 -k 1 -s _k; do :; done
 }
 
+_nlsh_call() {
+  local errfile out rc err
+  _nlsh_reply=''
+  errfile=$(mktemp "${${TMPDIR:-/tmp}%/}/nlsh.err.XXXXXX") || {
+    zle -M 'nlsh: failed to create temp file'
+    return 1
+  }
+  {
+    out=$(NLSH_SHELL=zsh command $NLSH_BIN "$@" 2>"$errfile")
+    rc=$?
+    err=$(<"$errfile")
+  } always {
+    command rm -f -- "$errfile"
+  }
+  if (( rc != 0 )); then
+    local msg=${err:-${out:-nlsh: failed (exit $rc)}}
+    msg=${msg//$'\r'/}
+    msg=${msg//$'\n'/ }
+    msg=${msg//[[:cntrl:]]/}
+    zle -M "$msg"
+    return 1
+  fi
+  _nlsh_reply=$out
+  return 0
+}
+
+_nlsh_present() {
+  local orig=$1 cmd=$2 explain=$3 risk=$4 replace_buf=$5
+  local tag color
+  case $risk in
+    danger)  tag='DANGER'; color='fg=red,bold' ;;
+    caution) tag='caution'; color='fg=yellow' ;;
+    safe)    tag='safe'; color='' ;;
+    *)       zle -M 'nlsh: unexpected risk level'; return 1 ;;
+  esac
+
+  _nlsh_drain_typeahead
+  _nlsh_original=$orig
+  _nlsh_active=1
+  _nlsh_risk=$risk
+  if (( replace_buf )); then
+    BUFFER=$cmd
+    CURSOR=$#BUFFER
+  fi
+
+  region_highlight=("${(@)region_highlight:#*nlsh*}")
+  [[ -n $color ]] && region_highlight+=("0 $#BUFFER $color memo=nlsh")
+
+  local keys='Enter: run   Esc: cancel   (or edit it first)'
+  [[ $risk == danger ]] && keys='Enter, then y: run   Esc: cancel   (or edit it first)'
+  zle -M "[$tag] $explain"$'\n'"$keys"
+}
+
+_nlsh_run_explain() {
+  local cmd=$1 orig=$2 replace_buf=$3
+  zle -M "nlsh: explaining \"$cmd\"..."
+  zle -R
+
+  _nlsh_call explain --format=zsh -- "$cmd" || return 1
+
+  local -a parts
+  parts=("${(@0)_nlsh_reply}")
+  if (( $#parts != 2 )); then
+    zle -M "nlsh: unexpected output format (got $#parts fields, want 2)"
+    return 1
+  fi
+  local explain=$parts[1] risk=$parts[2]
+
+  if [[ $risk != (safe|caution|danger) ]]; then
+    zle -M 'nlsh: unexpected risk level'
+    return 1
+  fi
+  if [[ -z $explain || $explain == *[[:cntrl:]]* ]]; then
+    if [[ $explain == *[[:cntrl:]]* ]]; then
+      zle -M 'nlsh: rejected output containing control characters'
+    else
+      zle -M 'nlsh: empty explanation'
+    fi
+    return 1
+  fi
+
+  _nlsh_present "$orig" "$cmd" "$explain" "$risk" "$replace_buf"
+}
+
 _nlsh_accept_line() {
+  if (( ! _nlsh_active )) && [[ $BUFFER == '??'* ]]; then
+    local cmd=${BUFFER#\?\?}
+    cmd=${cmd#"${cmd%%[![:space:]]*}"}
+    cmd=${cmd%"${cmd##*[![:space:]]}"}
+    if [[ -z $cmd ]]; then
+      zle -M 'nlsh: type a command after "??", e.g.  ?? rm -rf ./build'
+      return
+    fi
+    _nlsh_run_explain "$cmd" "$BUFFER" 1
+    return
+  fi
+
   if (( ! _nlsh_active )) && [[ $BUFFER == '?'* ]]; then
     local query=${BUFFER#\?}
     query=${query#"${query%%[![:space:]]*}"}   # trim leading spaces
@@ -42,30 +140,10 @@ _nlsh_accept_line() {
     zle -M "nlsh: thinking about \"$query\"..."
     zle -R
 
-    local errfile
-    errfile=$(mktemp "${${TMPDIR:-/tmp}%/}/nlsh.err.XXXXXX") || {
-      zle -M 'nlsh: failed to create temp file'
-      return
-    }
-    local out rc err
-    {
-      out=$(NLSH_SHELL=zsh command $NLSH_BIN suggest --format=zsh -- "$query" 2>"$errfile")
-      rc=$?
-      err=$(<"$errfile")
-    } always {
-      command rm -f -- "$errfile"
-    }
-    if (( rc != 0 )); then
-      local msg=${err:-${out:-nlsh: failed (exit $rc)}}
-      msg=${msg//$'\r'/}
-      msg=${msg//$'\n'/ }
-      msg=${msg//[[:cntrl:]]/}
-      zle -M "$msg"
-      return
-    fi
+    _nlsh_call suggest --format=zsh -- "$query" || return
 
     local -a parts
-    parts=("${(@0)out}")
+    parts=("${(@0)_nlsh_reply}")
     if (( $#parts != 3 )); then
       zle -M "nlsh: unexpected output format (got $#parts fields, want 3)"
       return
@@ -88,26 +166,7 @@ _nlsh_accept_line() {
       return
     fi
 
-    _nlsh_drain_typeahead
-    _nlsh_original=$BUFFER
-    _nlsh_active=1
-    _nlsh_risk=$risk
-    BUFFER=$cmd
-    CURSOR=$#BUFFER
-
-    local tag color
-    case $risk in
-      danger)  tag='DANGER'; color='fg=red,bold' ;;
-      caution) tag='caution'; color='fg=yellow' ;;
-      safe)    tag='safe'; color='' ;;
-      *)       zle -M 'nlsh: unexpected risk level'; return ;;
-    esac
-    region_highlight=("${(@)region_highlight:#*nlsh*}")
-    [[ -n $color ]] && region_highlight+=("0 $#BUFFER $color memo=nlsh")
-
-    local keys='Enter: run   Esc: cancel   (or edit it first)'
-    [[ $risk == danger ]] && keys='Enter, then y: run   Esc: cancel   (or edit it first)'
-    zle -M "[$tag] $explain"$'\n'"$keys"
+    _nlsh_present "$BUFFER" "$cmd" "$explain" "$risk" 1
     return
   fi
 
@@ -128,6 +187,23 @@ _nlsh_accept_line() {
   zle .accept-line
 }
 
+_nlsh_explain() {
+  local orig=$BUFFER
+  (( _nlsh_active )) && orig=$_nlsh_original
+  local cmd=$BUFFER replace_buf=0
+  if [[ $BUFFER == '??'* ]]; then
+    cmd=${BUFFER#\?\?}
+    replace_buf=1
+  fi
+  cmd=${cmd#"${cmd%%[![:space:]]*}"}
+  cmd=${cmd%"${cmd##*[![:space:]]}"}
+  if [[ -z $cmd ]]; then
+    zle -M 'nlsh: type a command first to explain it'
+    return
+  fi
+  _nlsh_run_explain "$cmd" "$orig" "$replace_buf"
+}
+
 _nlsh_escape() {
   if (( _nlsh_active )); then
     BUFFER=$_nlsh_original
@@ -142,6 +218,7 @@ _nlsh_escape() {
 _nlsh_line_init() { _nlsh_reset }
 
 zle -N accept-line _nlsh_accept_line
+zle -N _nlsh_explain
 zle -N _nlsh_escape
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-init _nlsh_line_init
@@ -150,3 +227,11 @@ add-zle-hook-widget line-init _nlsh_line_init
 # Esc-prefixed keys like arrows or Alt+b, so those keep working.
 bindkey -M emacs '^[' _nlsh_escape
 bindkey -M viins '^[' _nlsh_escape
+
+# Default key binding to explain the current buffer without touching it.
+# Override with NLSH_EXPLAIN_KEY (set to "" to disable).
+local _nlsh_explain_key=${NLSH_EXPLAIN_KEY-^X?}
+if [[ -n $_nlsh_explain_key ]]; then
+  bindkey -M emacs "$_nlsh_explain_key" _nlsh_explain
+  bindkey -M viins "$_nlsh_explain_key" _nlsh_explain
+fi

@@ -1,6 +1,8 @@
-// Command nlsh turns plain English into a shell command suggestion.
+// Command nlsh turns plain English into a shell command suggestion, or
+// explains an existing shell command.
 //
 //	nlsh suggest -- list the 5 biggest files here
+//	nlsh explain -- rm -rf ./build
 //	nlsh providers
 //	nlsh config
 //	nlsh key set groq
@@ -32,6 +34,8 @@ func main() {
 	switch os.Args[1] {
 	case "suggest", "s":
 		err = cmdSuggest(os.Args[2:])
+	case "explain", "e":
+		err = cmdExplain(os.Args[2:])
 	case "providers":
 		cmdProviders()
 	case "config":
@@ -55,51 +59,70 @@ func usage() {
 
 Usage:
   nlsh suggest [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <request>
+  nlsh explain [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <command>
   nlsh providers          list built-in providers
   nlsh config             show effective settings
   nlsh key set <provider> store an API key in the macOS Keychain
   nlsh key delete <provider>
 
-In zsh (after sourcing shell/nlsh.zsh): type "? <request>" and press Enter.
+In zsh (after sourcing shell/nlsh.zsh): type "? <request>" or "?? <command>" and press Enter, or press Ctrl+X ? on any typed line.
 `)
 }
 
-func cmdSuggest(args []string) error {
-	fs := flag.NewFlagSet("suggest", flag.ContinueOnError)
-	prov := fs.String("provider", "", "provider name (default from config, else ollama)")
-	model := fs.String("model", "", "model name override")
-	format := fs.String("format", "text", "output: text, json or zsh")
-	timeout := fs.Duration("timeout", 45*time.Second, "request timeout")
-	dryRun := fs.Bool("dry-run", false, "print the exact request payload without calling the provider")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	query := strings.Join(fs.Args(), " ")
+type runOpts struct {
+	provider string
+	model    string
+	format   string
+	timeout  time.Duration
+	dryRun   bool
+	arg      string
+}
 
-	cfg, err := config.Load(*prov, *model)
+func parseRunFlags(name string, args []string) (runOpts, error) {
+	var o runOpts
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.StringVar(&o.provider, "provider", "", "provider name (default from config, else ollama)")
+	fs.StringVar(&o.model, "model", "", "model name override")
+	fs.StringVar(&o.format, "format", "text", "output: text, json or zsh")
+	fs.DurationVar(&o.timeout, "timeout", 45*time.Second, "request timeout")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "print the exact request payload without calling the provider")
+	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	o.arg = strings.Join(fs.Args(), " ")
+	return o, nil
+}
+
+func cmdSuggest(args []string) error {
+	o, err := parseRunFlags("suggest", args)
 	if err != nil {
 		return err
 	}
-	if *dryRun {
-		q := strings.TrimSpace(query)
+	cfg, err := config.Load(o.provider, o.model)
+	if err != nil {
+		return err
+	}
+	if o.dryRun {
+		q := strings.TrimSpace(o.arg)
 		if q == "" {
 			return fmt.Errorf("empty request")
 		}
-		return writeDryRun(os.Stdout, cfg, q, *format)
+		req := engine.BuildRequest(q, engine.GatherContext(cfg.SendDirListing))
+		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Suggest(ctx, p, query, engine.GatherContext(cfg.SendDirListing))
+	s, err := engine.Suggest(ctx, p, o.arg, engine.GatherContext(cfg.SendDirListing))
 	if err != nil {
 		return err
 	}
 
-	switch *format {
+	switch o.format {
 	case "json":
 		return json.NewEncoder(os.Stdout).Encode(s)
 	case "zsh":
@@ -125,8 +148,54 @@ func cmdSuggest(args []string) error {
 	return nil
 }
 
-func writeDryRun(w io.Writer, cfg config.Resolved, query, format string) error {
-	req := engine.BuildRequest(query, engine.GatherContext(cfg.SendDirListing))
+func cmdExplain(args []string) error {
+	o, err := parseRunFlags("explain", args)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(o.provider, o.model)
+	if err != nil {
+		return err
+	}
+	if o.dryRun {
+		c := strings.TrimSpace(o.arg)
+		if c == "" {
+			return fmt.Errorf("empty command")
+		}
+		req := engine.BuildExplainRequest(c, engine.GatherContext(false))
+		return writeDryRun(os.Stdout, cfg, req, false, o.format)
+	}
+	p, err := provider.New(cfg.ProviderName, cfg.Settings)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
+	defer cancel()
+
+	e, err := engine.Explain(ctx, p, o.arg, engine.GatherContext(false))
+	if err != nil {
+		return err
+	}
+
+	switch o.format {
+	case "json":
+		return json.NewEncoder(os.Stdout).Encode(e)
+	case "zsh":
+		// Defence in depth: engine.Explain already sanitises Explanation and normalises Risk.
+		if strings.ContainsRune(e.Explanation+e.Risk, 0) {
+			return fmt.Errorf("explanation contains NUL byte")
+		}
+		if e.Risk != engine.RiskSafe && e.Risk != engine.RiskCaution && e.Risk != engine.RiskDanger {
+			return fmt.Errorf("unexpected risk level %q", e.Risk)
+		}
+		fmt.Printf("%s\x00%s", e.Explanation, e.Risk)
+	default:
+		fmt.Printf("[%s] %s\n", e.Risk, e.Explanation)
+	}
+	return nil
+}
+
+func writeDryRun(w io.Writer, cfg config.Resolved, req provider.Request, sendDirListing bool, format string) error {
 	endpoint, rawBody, err := provider.BuildPayload(cfg.ProviderName, cfg.Settings, req)
 	if err != nil {
 		return err
@@ -140,7 +209,7 @@ func writeDryRun(w io.Writer, cfg config.Resolved, query, format string) error {
 		}{
 			Provider:       cfg.ProviderName,
 			URL:            endpoint,
-			SendDirListing: cfg.SendDirListing,
+			SendDirListing: sendDirListing,
 			Payload:        json.RawMessage(rawBody),
 		}
 		return json.NewEncoder(w).Encode(out)
@@ -151,7 +220,7 @@ func writeDryRun(w io.Writer, cfg config.Resolved, query, format string) error {
 		body = pretty.Bytes()
 	}
 	_, err = fmt.Fprintf(w, "POST %s\nprovider: %s  send_dir_listing: %v\n\n%s\n",
-		endpoint, cfg.ProviderName, cfg.SendDirListing, body)
+		endpoint, cfg.ProviderName, sendDirListing, body)
 	return err
 }
 

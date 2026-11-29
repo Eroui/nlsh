@@ -31,6 +31,22 @@ cat > $tmpdir/ctrl_cmd.sh <<'EOF'
 #!/bin/sh
 printf 'echo BAD_ESC_$((6*7))\033[31m\0exp\0safe'
 EOF
+cat > $tmpdir/explain_one_field.sh <<'EOF'
+#!/bin/sh
+printf 'only one'
+EOF
+cat > $tmpdir/explain_three_fields.sh <<'EOF'
+#!/bin/sh
+printf 'one\0two\0safe'
+EOF
+cat > $tmpdir/explain_bad_risk.sh <<'EOF'
+#!/bin/sh
+printf 'exp\0bogus'
+EOF
+cat > $tmpdir/explain_ctrl.sh <<'EOF'
+#!/bin/sh
+printf '\033[31mexp\0safe'
+EOF
 chmod +x $tmpdir/*
 
 export NLSH_PROVIDER=ollama NLSH_BASE_URL=http://127.0.0.1:$port/v1 NLSH_NO_KEYCHAIN=1 NLSH_CONFIG=/nonexistent/x.json
@@ -176,5 +192,95 @@ zpty -n -w sh $'\x15\r'
 run_sync "NLSH_BIN=$root/bin/nlsh"
 zpty -n -w sh $'\x15echo plain_$((1+1))\r'
 expect "normal Enter still works" 'plain_2'
+
+# 12. "?? command" + Enter explains the command and Enter runs it.
+zpty -n -w sh $'?? echo EXPLAIN_OK_$((40+2))\r'
+expect "?? explain shown" '[safe] Explains the command.'
+zpty -n -w sh $'\r'
+expect "Enter runs explained command" 'EXPLAIN_OK_42'
+
+# 13. Esc after "?? command" restores the "?? ..." line.
+zpty -n -w sh $'?? EXPLAIN_RESTORED\r'
+expect "?? explain shown again" 'Enter: run'
+zpty -n -w sh $'\e'; sleep 0.8
+expect "Esc restores ?? line" 'cancelled'
+zpty -n -w sh $'\x01\x04\x04echo\r'
+expect "original ?? line was restored" $'EXPLAIN_RESTORED\r\n'
+
+# 14. Bare "??" prints usage hint without failing.
+zpty -n -w sh $'??\r'
+expect "?? alone shows help" 'type a command after "??"'
+zpty -n -w sh $'\x15\r'
+
+# 15. "?? dangerous" overrides model "safe" and requires Enter + y.
+zpty -n -w sh $'?? rm -rf ./.nlsh-test-missing && echo EXPLAIN_WIPED_$((6*7))\r'
+expect "?? danger flagged" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "?? Enter on danger asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect_not "?? anything but y does not run it" 'EXPLAIN_WIPED_42' 1.5
+zpty -n -w sh $'\r'
+expect "?? asks again on next Enter" 'Run this command? [y/N]'
+zpty -n -w sh 'y'
+expect "?? y runs it" 'EXPLAIN_WIPED_42'
+
+# 16. Type-ahead Enter+y on "?? dangerous" must not run unseen.
+zpty -n -w sh $'?? rm -rf ./.nlsh-test-missing && echo EXPLAIN_TA_$((6*7))\r\ry'
+expect "?? danger shown despite type-ahead" '[DANGER]'
+expect_not "?? type-ahead Enter+y did not run danger" 'EXPLAIN_TA_42' 1.5
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
+# 17. Key binding (Ctrl+X ?) explains any typed line in place.
+zpty -n -w sh $'echo BIND_OK_$((40+2))\x18?'
+expect "Ctrl+X ? explains typed line" '[safe] Explains the command.'
+zpty -n -w sh $'\r'
+expect "Ctrl+X ? Enter runs kept buffer" 'BIND_OK_42'
+
+zpty -n -w sh $'rm -rf ./.nlsh-test-missing && echo BIND_WIPED_$((6*7))\x18?'
+expect "Ctrl+X ? flags danger on typed line" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "Ctrl+X ? Enter on danger asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect_not "Ctrl+X ? n does not run it" 'BIND_WIPED_42' 1.5
+zpty -n -w sh $'\e'; sleep 0.8
+expect "Ctrl+X ? Esc cancels" 'cancelled'
+zpty -n -w sh $'\x15\r'
+
+# 18. Ctrl+X ? on empty line shows hint.
+zpty -n -w sh $'\x18?'
+expect "Ctrl+X ? on empty line shows help" 'type a command first'
+zpty -n -w sh $'\x15\r'
+
+# 19. Control characters in explain output are sanitised.
+zpty -n -w sh $'?? echo ctrl-explain\r'
+expect "?? explain sanitises control chars" '[safe] [safe] Stripped explanation.'
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
+# 20. Malformed explain outputs from NLSH_BIN fail closed without executing.
+run_sync "NLSH_BIN=$tmpdir/explain_one_field.sh"
+zpty -n -w sh $'?? echo BAD_EXP1_$((6*7))\r'
+expect "explain 1 field rejected" 'unexpected output format'
+expect_not "explain 1-field output did not run" 'BAD_EXP1_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+run_sync "NLSH_BIN=$tmpdir/explain_three_fields.sh"
+zpty -n -w sh $'?? echo BAD_EXP3_$((6*7))\r'
+expect "explain 3 fields rejected" 'unexpected output format'
+expect_not "explain 3-field output did not run" 'BAD_EXP3_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+run_sync "NLSH_BIN=$tmpdir/explain_bad_risk.sh"
+zpty -n -w sh $'?? echo BAD_EXPRISK_$((6*7))\r'
+expect "explain unknown risk rejected" 'unexpected risk level'
+expect_not "explain unknown risk output did not run" 'BAD_EXPRISK_42' 1.0
+zpty -n -w sh $'\x15\r'
+
+run_sync "NLSH_BIN=$tmpdir/explain_ctrl.sh"
+zpty -n -w sh $'?? echo BAD_EXPCTRL_$((6*7))\r'
+expect "explain widget rejects control char" 'rejected output containing control characters'
+expect_not "explain widget ctrl output did not run" 'BAD_EXPCTRL_42' 1.0
+zpty -n -w sh $'\x15\r'
 
 (( fails == 0 )) && print "all widget tests passed" || { print "$fails failed"; exit 1 }
