@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -49,6 +48,10 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 	if err != nil {
 		return "", err
 	}
+	// Defence in depth: re-check the final request URL even though New validates BaseURL.
+	if err := validateEndpoint(o.name, url, o.s.APIKey); err != nil {
+		return "", err
+	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
 		return "", err
@@ -66,7 +69,10 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 		return "", fmt.Errorf("%s: %w", o.name, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readBounded(resp.Body, maxResponseBytes)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", o.name, err)
+	}
 
 	var out struct {
 		Choices []struct {

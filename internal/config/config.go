@@ -88,7 +88,7 @@ func Load(providerFlag, modelFlag string) (Resolved, error) {
 	}
 	s.BaseURL = first(os.Getenv("NLSH_BASE_URL"), s.BaseURL)
 	s.Model = first(modelFlag, os.Getenv("NLSH_MODEL"), f.Model, s.Model)
-	s.APIKey = lookupKey(name, s.KeyEnv)
+	s.APIKey, s.KeyHint = lookupKey(name, s.KeyEnv)
 
 	listing := provider.IsLocalURL(s.BaseURL)
 	if f.SendDirListing != nil {
@@ -97,17 +97,30 @@ func Load(providerFlag, modelFlag string) (Resolved, error) {
 	return Resolved{ProviderName: name, Settings: s, SendDirListing: listing, Path: path}, nil
 }
 
-// lookupKey checks NLSH_API_KEY, the provider's env var, then the Keychain.
-func lookupKey(name, keyEnv string) string {
+// lookupKey checks NLSH_API_KEY (when scoped to name via NLSH_API_KEY_PROVIDER
+// or NLSH_PROVIDER), the provider's env var, then the Keychain.
+func lookupKey(name, keyEnv string) (string, string) {
+	var hint string
 	if k := os.Getenv("NLSH_API_KEY"); k != "" {
-		return k
+		scope := first(os.Getenv("NLSH_API_KEY_PROVIDER"), os.Getenv("NLSH_PROVIDER"))
+		if scope == name {
+			return k, ""
+		}
+		if scope == "" {
+			hint = fmt.Sprintf("NLSH_API_KEY is set but unscoped; set NLSH_API_KEY_PROVIDER=%s", name)
+		} else {
+			hint = fmt.Sprintf("NLSH_API_KEY is set but scoped to %q; set NLSH_API_KEY_PROVIDER=%s", scope, name)
+		}
 	}
 	if keyEnv != "" {
 		if k := os.Getenv(keyEnv); k != "" {
-			return k
+			return k, ""
 		}
 	}
-	return KeychainGet(name)
+	if k := KeychainGet(name); k != "" {
+		return k, ""
+	}
+	return "", hint
 }
 
 // KeychainGet reads a key stored with `nlsh key set <provider>`.

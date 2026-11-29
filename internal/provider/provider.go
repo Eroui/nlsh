@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -41,6 +42,7 @@ type Settings struct {
 	Model   string
 	APIKey  string
 	KeyEnv  string // env var the key is normally read from (informational)
+	KeyHint string // optional note appended to the missing-key error
 	NeedKey bool
 }
 
@@ -89,7 +91,58 @@ func PresetNames() []string {
 	return names
 }
 
-var httpClient = &http.Client{Timeout: 60 * time.Second}
+const maxResponseBytes int64 = 1 << 20
+
+var httpClient = &http.Client{
+	Timeout:       60 * time.Second,
+	CheckRedirect: checkRedirect,
+}
+
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("response body exceeds %d bytes", limit)
+	}
+	return data, nil
+}
+
+func validateEndpoint(name, rawURL, apiKey string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("provider %q: invalid base URL %q", name, rawURL)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if apiKey != "" && !IsLocalURL(rawURL) {
+			return fmt.Errorf("provider %q: refusing to send API key over non-local http URL %q (use https)", name, rawURL)
+		}
+		return nil
+	default:
+		return fmt.Errorf("provider %q: unsupported URL scheme %q (use https or http)", name, u.Scheme)
+	}
+}
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
+	}
+	if len(via) > 0 {
+		orig := via[0].URL
+		next := req.URL
+		if !strings.EqualFold(orig.Host, next.Host) {
+			return fmt.Errorf("refusing cross-host redirect from %q to %q", orig.Host, next.Host)
+		}
+		if strings.EqualFold(orig.Scheme, "https") && !strings.EqualFold(next.Scheme, "https") {
+			return fmt.Errorf("refusing redirect downgrade from https to %q", next.Scheme)
+		}
+	}
+	return nil
+}
 
 type payloadProvider interface {
 	Provider
@@ -114,7 +167,13 @@ func New(name string, s Settings) (Provider, error) {
 		if hint == "" {
 			hint = "an API key"
 		}
+		if s.KeyHint != "" {
+			return nil, fmt.Errorf("provider %q needs an API key: set %s or run `nlsh key set %s` (%s)", name, hint, name, s.KeyHint)
+		}
 		return nil, fmt.Errorf("provider %q needs an API key: set %s or run `nlsh key set %s`", name, hint, name)
+	}
+	if err := validateEndpoint(name, s.BaseURL, s.APIKey); err != nil {
+		return nil, err
 	}
 	return build(name, s)
 }
