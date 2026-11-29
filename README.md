@@ -7,6 +7,11 @@
 % du -ah . | sort -rh | head -n 5
 [safe] Lists files and folders by size, largest first.
 Enter: run   Esc: cancel   (or edit it first)
+
+% ?? find . -name '*.log' -delete
+% find . -name '*.log' -delete
+[DANGER] Recursively searches the current folder and permanently deletes every .log file.
+Enter, then y: run   Esc: cancel   (or edit it first)
 ```
 
 nlsh plugs into zsh, so it works in the terminal you already use: iTerm2,
@@ -17,6 +22,9 @@ Terminal.app, inside tmux, over SSH. There's no new app to learn.
 - Start a line with `?`, describe what you want, and press **Enter**.
 - The line is replaced by a suggested command, with a one-line explanation
   and a risk tag (`safe`, `caution`, `DANGER`).
+- Start a line with `?? <command>` and press **Enter** — or press **`Ctrl+X ?`**
+  on any typed line — to get a plain-English explanation and risk check for
+  that command before running it.
 - Press **Enter** to run it, **Esc** to cancel (your request comes back so
   you can rephrase), or edit the command first.
 - **Nothing runs without your Enter.** Keys typed while nlsh is thinking are
@@ -129,6 +137,7 @@ add `"key_env": "MY_KEY_VAR"` and `"need_key": true`, or store the key with
 | `NLSH_API_KEY_PROVIDER` | provider name that `NLSH_API_KEY` is scoped to (defaults to `NLSH_PROVIDER`) |
 | `NLSH_CONFIG` | path to a different config file |
 | `NLSH_BIN` | path to the `nlsh` binary used by the zsh script |
+| `NLSH_EXPLAIN_KEY` | key binding for explaining the current buffer (default `^X?`; set empty to disable) |
 
 Check what's in effect with `nlsh config`. Keys are looked up in this
 order: scoped `NLSH_API_KEY`, the provider's own env var, then the Keychain
@@ -151,6 +160,9 @@ nlsh suggest -- find files bigger than 100MB      # prints the command
 nlsh suggest --format=json -- list docker containers
 nlsh suggest --provider groq --model llama-3.1-8b-instant -- show disk usage
 nlsh suggest --dry-run -- show disk usage         # show exact payload without calling the model
+nlsh explain -- find . -name '*.log' -delete      # explain a command and print its risk tag
+nlsh explain --format=json -- rm -rf ./build
+nlsh explain --dry-run -- rm -rf ./build
 ```
 
 ## Privacy
@@ -160,19 +172,25 @@ home directory replaced by `~`), your OS and your shell, plus — when enabled �
 the names (not contents) of up to 60 visible entries in the folder (hidden dot
 entries are never sent, and long names are shortened). Folder listings default
 to on only for local providers (`localhost`/loopback) and off for cloud
-providers unless `"send_dir_listing": true` is explicitly set. With Ollama,
-nothing leaves your machine. Set `"send_dir_listing": false` to disable folder
-listings everywhere, or run `nlsh suggest --dry-run -- <request>` to inspect
-the exact payload before sending.
+providers unless `"send_dir_listing": true` is explicitly set. `?? <command>`
+and `Ctrl+X ?` do not send folder listings, but they send the command text
+itself to the active provider; common secret patterns (`Bearer` tokens,
+`*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=` values, and `mysql -p...`) are
+redacted before sending and commands longer than 2,000 characters are refused,
+but you should still avoid explaining lines containing secrets with a cloud
+provider. With Ollama, nothing leaves your machine. Set
+`"send_dir_listing": false` to disable folder listings everywhere, or run
+`nlsh suggest --dry-run -- <request>` / `nlsh explain --dry-run -- <command>`
+to inspect the exact payload before sending.
 
 ## How it's built
 
 ```
-cmd/nlsh            CLI that every frontend calls
-internal/engine     request + context -> suggestion, plus the local risk check
+cmd/nlsh            CLI that every frontend calls (`suggest`, `explain`, ...)
+internal/engine     request + context -> suggestion or explanation, plus the local risk check
 internal/provider   Provider interface; Anthropic and OpenAI-compatible backends
 internal/config     config file, env vars, macOS Keychain
-shell/nlsh.zsh      zsh frontend (the "?" prefix)
+shell/nlsh.zsh      zsh frontend ("?" suggest, "??" explain, and Ctrl+X ? binding)
 ```
 
 The engine doesn't know anything about zsh or terminals, so another
