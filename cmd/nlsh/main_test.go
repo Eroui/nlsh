@@ -91,3 +91,29 @@ func TestWriteDryRun(t *testing.T) {
 		t.Errorf("explain dry-run did not redact Bearer token:\n%s", expOut)
 	}
 }
+
+func TestParseRunFlagsRefineHistory(t *testing.T) {
+	o, err := parseRunFlags("suggest", []string{"--prev-request", "list files", "--prev-command", "ls", "--prev-request", "only go", "--prev-command", "ls *.go", "--", "sort", "by", "size"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := o.history()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 2 || h[0] != (engine.Turn{Request: "list files", Command: "ls"}) || h[1] != (engine.Turn{Request: "only go", Command: "ls *.go"}) || o.arg != "sort by size" {
+		t.Errorf("history = %+v, arg = %q", h, o.arg)
+	}
+
+	o, err = parseRunFlags("suggest", []string{"--prev-request", "list files", "--", "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.history(); err == nil {
+		t.Error("unpaired --prev-request was accepted")
+	}
+
+	if _, err := parseRunFlags("explain", []string{"--prev-request", "x", "--", "ls"}); err == nil {
+		t.Error("explain accepted --prev-request")
+	}
+}

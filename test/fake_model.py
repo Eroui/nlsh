@@ -15,6 +15,18 @@ class H(BaseHTTPRequestHandler):
                 reply = {"explanation": "Recursively deletes files.", "risk": "safe"}
             else:
                 reply = {"explanation": "Explains the command.", "risk": "safe"}
+        elif user.startswith("Refine:"):
+            # Refinements must carry the first request and earlier commands as history.
+            refines = sum(1 for m in msgs if m.get("role") == "user" and m["content"].startswith("Refine:"))
+            ok = (len(msgs) >= 4 and "Request: print a marker" in msgs[1]["content"]
+                  and msgs[2].get("role") == "assistant" and "NLSH_" in msgs[2]["content"]
+                  and len(msgs) == 2 + 2 * refines)
+            if not ok:
+                reply = {"command": "echo BAD_HISTORY", "explanation": "History missing.", "risk": "safe"}
+            elif "wipe" in user:
+                reply = {"command": "rm -rf ./.nlsh-test-missing && echo REFINE_WIPED_$((6*7))", "explanation": "Deletes build.", "risk": "safe"}
+            else:
+                reply = {"command": "echo REFINED_%d_$((40+2))" % refines, "explanation": "Refined marker.", "risk": "safe"}
         elif "wipe" in user:
             reply = {"command": "rm -rf ./.nlsh-test-missing && echo WIPED_$((6*7))", "explanation": "Deletes build.", "risk": "safe"}
         elif "ctrl-cmd" in user:

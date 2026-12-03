@@ -27,6 +27,10 @@ Terminal.app, inside tmux, over SSH. There's no new app to learn.
   that command before running it.
 - Press **Enter** to run it, **Esc** to cancel (your request comes back so
   you can rephrase), or edit the command first.
+- Not quite right? While a suggestion is shown, clear the line (`Ctrl+U`),
+  type `? <change>` (for example `? only .go files`) and press **Enter**. The
+  suggestion is refined in place, keeping what you asked before. Refine as many
+  times as you like; **Esc** brings back your first request.
 - **Nothing runs without your Enter.** Keys typed while nlsh is thinking are
   discarded, so an impatient extra Enter can't run a command you haven't seen.
 - Risky commands (`rm -rf`, `sudo`, force-push, `curl | sh`, ...) are flagged
@@ -160,6 +164,7 @@ nlsh suggest -- find files bigger than 100MB      # prints the command
 nlsh suggest --format=json -- list docker containers
 nlsh suggest --provider groq --model llama-3.1-8b-instant -- show disk usage
 nlsh suggest --dry-run -- show disk usage         # show exact payload without calling the model
+nlsh suggest --prev-request "list files" --prev-command "ls" -- only .go files   # refine an earlier suggestion
 nlsh explain -- find . -name '*.log' -delete      # explain a command and print its risk tag
 nlsh explain --format=json -- rm -rf ./build
 nlsh explain --dry-run -- rm -rf ./build
@@ -178,9 +183,12 @@ itself to the active provider; common secret patterns (`Bearer` tokens,
 `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=` values, and `mysql -p...`) are
 redacted before sending and commands longer than 2,000 characters are refused,
 but you should still avoid explaining lines containing secrets with a cloud
-provider. With Ollama, nothing leaves your machine. Set
+provider. Refining a suggestion with `? <change>` resends your earlier requests
+in that chain and the commands suggested for them (the first and the last four
+at most, each capped in length). With Ollama, nothing leaves your machine. Set
 `"send_dir_listing": false` to disable folder listings everywhere, or run
-`nlsh suggest --dry-run -- <request>` / `nlsh explain --dry-run -- <command>`
+`nlsh suggest --dry-run -- <request>` (add `--prev-request`/`--prev-command`
+pairs to see a refinement) / `nlsh explain --dry-run -- <command>`
 to inspect the exact payload before sending.
 
 ## How it's built

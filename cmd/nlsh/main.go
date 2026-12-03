@@ -59,7 +59,8 @@ func usage() {
 	fmt.Fprint(os.Stderr, `nlsh: plain English -> shell command
 
 Usage:
-  nlsh suggest [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <request>
+  nlsh suggest [--provider P] [--model M] [--format text|json|zsh] [--dry-run]
+               [--prev-request R --prev-command C ...] -- <request>
   nlsh explain [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <command>
   nlsh providers          list built-in providers
   nlsh config             show effective settings
@@ -67,6 +68,7 @@ Usage:
   nlsh key delete <provider>
 
 In zsh (after sourcing shell/nlsh.zsh): type "? <request>" or "?? <command>" and press Enter, or press Ctrl+X ? on any typed line.
+While a suggestion is shown, type "? <change>" and press Enter to refine it.
 `)
 }
 
@@ -77,6 +79,26 @@ type runOpts struct {
 	timeout  time.Duration
 	dryRun   bool
 	arg      string
+	prevReqs stringList // earlier requests, oldest first (suggest only)
+	prevCmds stringList // commands suggested for prevReqs, same order
+}
+
+// stringList is a flag that can be given more than once.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ", ") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
+// history pairs up --prev-request and --prev-command into refine turns.
+func (o runOpts) history() ([]engine.Turn, error) {
+	if len(o.prevReqs) != len(o.prevCmds) {
+		return nil, fmt.Errorf("--prev-request and --prev-command must be given the same number of times (got %d and %d)", len(o.prevReqs), len(o.prevCmds))
+	}
+	var h []engine.Turn
+	for i := range o.prevReqs {
+		h = append(h, engine.Turn{Request: o.prevReqs[i], Command: o.prevCmds[i]})
+	}
+	return h, nil
 }
 
 func parseRunFlags(name string, args []string) (runOpts, error) {
@@ -87,6 +109,10 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 	fs.StringVar(&o.format, "format", "text", "output: text, json or zsh")
 	fs.DurationVar(&o.timeout, "timeout", 45*time.Second, "request timeout")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "print the exact request payload without calling the provider")
+	if name == "suggest" {
+		fs.Var(&o.prevReqs, "prev-request", "an earlier request to refine (repeatable, oldest first)")
+		fs.Var(&o.prevCmds, "prev-command", "the command suggested for the matching --prev-request (repeatable)")
+	}
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -99,6 +125,10 @@ func cmdSuggest(args []string) error {
 	if err != nil {
 		return err
 	}
+	history, err := o.history()
+	if err != nil {
+		return err
+	}
 	cfg, err := config.Load(o.provider, o.model)
 	if err != nil {
 		return err
@@ -108,7 +138,7 @@ func cmdSuggest(args []string) error {
 		if q == "" {
 			return fmt.Errorf("empty request")
 		}
-		req := engine.BuildRequest(q, engine.GatherContext(cfg.SendDirListing))
+		req := engine.BuildRefineRequest(history, q, engine.GatherContext(cfg.SendDirListing))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
@@ -118,7 +148,7 @@ func cmdSuggest(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Suggest(ctx, p, o.arg, engine.GatherContext(cfg.SendDirListing))
+	s, err := engine.Refine(ctx, p, history, o.arg, engine.GatherContext(cfg.SendDirListing))
 	if err != nil {
 		return err
 	}

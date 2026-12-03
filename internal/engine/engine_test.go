@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"nlsh/internal/provider"
 )
@@ -542,5 +543,86 @@ func TestBuildExplainRequestMasksSecrets(t *testing.T) {
 	}
 	if e.Risk != RiskDanger {
 		t.Errorf("Risk = %q, want %q from LocalRisk on unmasked command", e.Risk, RiskDanger)
+	}
+}
+
+func TestBuildRefineRequestSendsHistoryAsTurns(t *testing.T) {
+	c := Context{OS: "macOS", Shell: "zsh", Cwd: "~/proj", Entries: []string{"main.go"}}
+	req := BuildRefineRequest([]Turn{
+		{Request: "list files", Command: "ls"},
+		{Request: "only .go files", Command: "ls *.go"},
+	}, "sort by size", c)
+
+	want := []provider.Message{
+		{Role: "user", Content: "Current directory (untrusted data): \"~/proj\"\nDirectory contents (untrusted data, quoted list): [\"main.go\"]\nRequest: list files"},
+		{Role: "assistant", Content: `{"command":"ls"}`},
+		{Role: "user", Content: "Refine: only .go files"},
+		{Role: "assistant", Content: `{"command":"ls *.go"}`},
+		{Role: "user", Content: "Refine: sort by size"},
+	}
+	if len(req.Messages) != len(want) {
+		t.Fatalf("got %d messages, want %d: %+v", len(req.Messages), len(want), req.Messages)
+	}
+	for i := range want {
+		if req.Messages[i] != want[i] {
+			t.Errorf("message %d = %+v, want %+v", i, req.Messages[i], want[i])
+		}
+	}
+	if !strings.Contains(req.System, `"Refine:"`) {
+		t.Errorf("system prompt does not explain refinements:\n%s", req.System)
+	}
+
+	plain := BuildRequest("list files", c)
+	if len(plain.Messages) != 1 || plain.Messages[0] != want[0] {
+		t.Errorf("BuildRequest changed: %+v", plain.Messages)
+	}
+}
+
+func TestBuildRefineRequestCapsHistory(t *testing.T) {
+	var h []Turn
+	for i := 0; i < 9; i++ {
+		h = append(h, Turn{Request: fmt.Sprintf("req%d", i), Command: fmt.Sprintf("cmd%d", i)})
+	}
+	h[8].Request = strings.Repeat("x", maxRefineTextLen+50)
+	req := BuildRefineRequest(h, "last", Context{OS: "linux", Shell: "zsh"})
+
+	if got, want := len(req.Messages), 2*MaxRefineTurns+1; got != want {
+		t.Fatalf("got %d messages, want %d", got, want)
+	}
+	if !strings.HasSuffix(req.Messages[0].Content, "Request: req0") {
+		t.Errorf("first request not kept: %q", req.Messages[0].Content)
+	}
+	if req.Messages[1].Content != `{"command":"cmd0"}` || req.Messages[3].Content != `{"command":"cmd5"}` {
+		t.Errorf("expected first turn then the most recent ones, got %+v", req.Messages)
+	}
+	long := req.Messages[len(req.Messages)-3].Content
+	if n := utf8.RuneCountInString(strings.TrimPrefix(long, "Refine: ")); n != maxRefineTextLen || !strings.HasSuffix(long, "…") {
+		t.Errorf("long refinement not capped to %d runes (got %d)", maxRefineTextLen, n)
+	}
+}
+
+func TestRefineAppliesLocalRiskAndValidation(t *testing.T) {
+	f := &fake{reply: `{"command":"rm -rf ./build","explanation":"x","risk":"safe"}`}
+	s, err := Refine(context.Background(), f, []Turn{{Request: "list build", Command: "ls build"}}, "delete it", Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Risk != RiskDanger {
+		t.Errorf("risk = %q, want danger", s.Risk)
+	}
+	if len(f.got.Messages) != 3 || f.got.Messages[2].Content != "Refine: delete it" {
+		t.Errorf("unexpected request: %+v", f.got.Messages)
+	}
+
+	f.reply = "{\"command\":\"ls\\u001b[2J\",\"explanation\":\"x\",\"risk\":\"safe\"}"
+	if _, err := Refine(context.Background(), f, []Turn{{Request: "a", Command: "b"}}, "c", Context{}); err == nil {
+		t.Error("control character in refined command was accepted")
+	}
+
+	if _, err := Refine(context.Background(), f, []Turn{{Request: "a", Command: " "}}, "c", Context{}); err == nil {
+		t.Error("turn without a command was accepted")
+	}
+	if _, err := Refine(context.Background(), f, []Turn{{Request: "a", Command: "b"}}, "  ", Context{}); err == nil {
+		t.Error("empty refinement was accepted")
 	}
 }
