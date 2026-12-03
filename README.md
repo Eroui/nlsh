@@ -34,6 +34,10 @@ Terminal.app, inside tmux, over SSH. There's no new app to learn.
 - A command just failed? Type `? fix` and press **Enter**. nlsh sends the
   failed command line and its exit status (not its output) and suggests a
   corrected command, which you can run, edit or refine like any suggestion.
+- nlsh tells the model which common tools you have (`fd`, `rg`, `jq`, `gh`,
+  `bat`, ...), so it can use them and avoid the ones you don't. If a
+  suggestion still starts with something your shell can't run, you get a
+  warning under it.
 - **Nothing runs without your Enter.** Keys typed while nlsh is thinking are
   discarded, so an impatient extra Enter can't run a command you haven't seen.
 - Risky commands (`rm -rf`, `sudo`, force-push, `curl | sh`, ...) are flagged
@@ -111,6 +115,7 @@ Settings live in `~/.config/nlsh/config.json`. Every field is optional.
 | `provider` | Which backend to use (default `ollama`). |
 | `model` | Override the provider's default model. |
 | `send_dir_listing` | Send the names of up to 60 visible entries in the current folder so the model can refer to your files; defaults to `true` for local providers (`localhost`/loopback) and `false` for cloud providers. Hidden (dot) entries are never sent and long names are shortened. |
+| `send_tool_list` | Send which of a fixed list of common tools (`fd`, `rg`, `jq`, `yq`, `gh`, `bat`, `eza`, `fzf`, `tree`, `git`, `docker`, `kubectl`, `python3`, `node`, `curl`, `wget`, `gsed`, `gawk`, `brew`) are installed; defaults to `true`. Only those names are sent, never paths or other programs. |
 | `providers` | Override a built-in provider, or add your own (below). |
 
 **Add any OpenAI-compatible endpoint** (LM Studio, a self-hosted server, etc.):
@@ -177,7 +182,9 @@ nlsh explain --dry-run -- rm -rf ./build
 ## Privacy
 
 Each request sends only: your request text, the current folder path (with your
-home directory replaced by `~`), your OS and your shell, plus — when enabled —
+home directory replaced by `~`), your OS and your shell, which tools from a
+fixed list of common ones are installed (turn off with
+`"send_tool_list": false`), plus — when enabled —
 the names (not contents) of up to 60 visible entries in the folder (hidden dot
 entries are never sent, and long names are shortened). Folder listings default
 to on only for local providers (`localhost`/loopback) and off for cloud

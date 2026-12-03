@@ -29,6 +29,7 @@ type File struct {
 	Provider       string                      `json:"provider,omitempty"`
 	Model          string                      `json:"model,omitempty"`
 	SendDirListing *bool                       `json:"send_dir_listing,omitempty"`
+	SendToolList   *bool                       `json:"send_tool_list,omitempty"`
 	Providers      map[string]ProviderOverride `json:"providers,omitempty"`
 }
 
@@ -37,6 +38,7 @@ type Resolved struct {
 	ProviderName   string
 	Settings       provider.Settings
 	SendDirListing bool
+	SendToolList   bool
 	Path           string
 }
 
@@ -94,7 +96,11 @@ func Load(providerFlag, modelFlag string) (Resolved, error) {
 	if f.SendDirListing != nil {
 		listing = *f.SendDirListing
 	}
-	return Resolved{ProviderName: name, Settings: s, SendDirListing: listing, Path: path}, nil
+	tools := true
+	if f.SendToolList != nil {
+		tools = *f.SendToolList
+	}
+	return Resolved{ProviderName: name, Settings: s, SendDirListing: listing, SendToolList: tools, Path: path}, nil
 }
 
 // lookupKey checks NLSH_API_KEY (when scoped to name via NLSH_API_KEY_PROVIDER
