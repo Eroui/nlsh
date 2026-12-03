@@ -213,6 +213,10 @@ go test ./...
 zsh test/widget_test.zsh    # drives a real interactive zsh against a fake model
 ```
 
+CI runs the same checks on every pull request and push to `main`, on Linux and
+macOS: `go build`, `go vet`, `go test -race`, the zsh widget tests, and
+[golangci-lint](https://golangci-lint.run) (`golangci-lint run ./...` locally).
+
 ## Uninstall
 
 Remove the `source .../nlsh.zsh` line from `~/.zshrc`, delete the clone

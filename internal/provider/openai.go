@@ -33,7 +33,7 @@ func (o *OpenAICompat) buildPayload(req Request) (string, []byte, error) {
 		body.Messages = append(body.Messages, msg{"system", req.System})
 	}
 	for _, m := range req.Messages {
-		body.Messages = append(body.Messages, msg{m.Role, m.Content})
+		body.Messages = append(body.Messages, msg(m))
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
@@ -68,7 +68,7 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 		}
 		return "", fmt.Errorf("%s: %w", o.name, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", o.name, err)

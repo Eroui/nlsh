@@ -27,7 +27,7 @@ func TestOpenAICompat(t *testing.T) {
 		if body.Model != "m" || len(body.Messages) != 2 || body.Messages[0].Role != "system" {
 			t.Errorf("body %+v", body)
 		}
-		w.Write([]byte(`{"choices":[{"message":{"content":"ls"}}]}`))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ls"}}]}`))
 	}))
 	defer srv.Close()
 
@@ -46,7 +46,7 @@ func TestAnthropic(t *testing.T) {
 		if r.URL.Path != "/v1/messages" || r.Header.Get("x-api-key") != "k" || r.Header.Get("anthropic-version") == "" {
 			t.Errorf("bad request %s %v", r.URL.Path, r.Header)
 		}
-		w.Write([]byte(`{"content":[{"type":"text","text":"pwd"}]}`))
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"pwd"}]}`))
 	}))
 	defer srv.Close()
 
@@ -60,7 +60,7 @@ func TestAnthropic(t *testing.T) {
 func TestAPIErrorSurfaced(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
-		w.Write([]byte(`{"error":{"message":"invalid x-api-key"}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid x-api-key"}}`))
 	}))
 	defer srv.Close()
 	p, _ := New("anthropic", Settings{Kind: "anthropic", BaseURL: srv.URL, APIKey: "bad", NeedKey: true})
@@ -211,7 +211,7 @@ func TestRefusesCrossHostRedirect(t *testing.T) {
 	targetHit := false
 	srvTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		targetHit = true
-		w.Write([]byte(`{"choices":[{"message":{"content":"ls"}}]}`))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ls"}}]}`))
 	}))
 	defer srvTarget.Close()
 

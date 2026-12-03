@@ -29,7 +29,7 @@ func (a *Anthropic) buildPayload(req Request) (string, []byte, error) {
 		Messages  []msg  `json:"messages"`
 	}{Model: a.s.Model, MaxTokens: req.MaxTokens, System: req.System}
 	for _, m := range req.Messages {
-		body.Messages = append(body.Messages, msg{m.Role, m.Content})
+		body.Messages = append(body.Messages, msg(m))
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
@@ -60,7 +60,7 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("anthropic: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return "", fmt.Errorf("anthropic: %w", err)
