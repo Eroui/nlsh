@@ -51,6 +51,7 @@ chmod +x $tmpdir/*
 
 export NLSH_PROVIDER=ollama NLSH_BASE_URL=http://127.0.0.1:$port/v1 NLSH_NO_KEYCHAIN=1 NLSH_CONFIG=/nonexistent/x.json
 export NLSH_BIN=$root/bin/nlsh NLSH_REAL_BIN=$root/bin/nlsh TERM=xterm-256color
+export NLSH_HISTORY_FILE=$tmpdir/history.jsonl
 fails=0
 
 zpty sh zsh -f -i
@@ -328,6 +329,20 @@ zpty -n -w sh $'\x15? uses-missing-tool\r'
 expect "tools: warns when the first word is not installed" '"nlsh_not_installed_tool" is not installed'
 zpty -n -w sh $'\e'; sleep 0.8
 zpty -n -w sh $'\x15\r'
+
+# 19h. Accepted suggestions are learned locally and come back as examples;
+#      dangerous ones and fixes are never learned.
+zpty -n -w sh $'? learn-check print marker\r'
+expect "learn: past accepted suggestion sent as an example" 'LEARNED_OK'
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+sleep 0.5
+if grep -q 'print a marker' $NLSH_HISTORY_FILE 2>/dev/null; then print "ok   - learn: accepted suggestion logged"
+else print "FAIL - learn: accepted suggestion logged"; (( fails++ )); fi
+if grep -qE 'WIPED|FIXED_|FIX_REFINED' $NLSH_HISTORY_FILE 2>/dev/null; then print "FAIL - learn: danger and fix suggestions not logged"; (( fails++ ))
+else print "ok   - learn: danger and fix suggestions not logged"; fi
+if [[ $(stat -c %a $NLSH_HISTORY_FILE 2>/dev/null || stat -f %Lp $NLSH_HISTORY_FILE) == 600 ]]; then print "ok   - learn: history file is private (600)"
+else print "FAIL - learn: history file is private (600)"; (( fails++ )); fi
 
 # 20. Malformed explain outputs from NLSH_BIN fail closed without executing.
 run_sync "NLSH_BIN=$tmpdir/explain_one_field.sh"

@@ -21,7 +21,8 @@ class H(BaseHTTPRequestHandler):
             else:
                 reply = {"command": "echo BAD_FIX", "explanation": "Missing failure details.", "risk": "safe"}
         elif user.startswith("Refine:") and "Fix my previous command" in msgs[1]["content"]:
-            ok = "nlsh_no_such_cmd" in msgs[1]["content"] and "FIXED_" in msgs[2]["content"]
+            ok = ('Failed command (untrusted data): "nlsh_no_such_cmd' in msgs[1]["content"]
+                  and "FIXED_" in msgs[2]["content"])
             reply = {"command": "echo FIX_REFINED_$((40+2))" if ok else "echo BAD_HISTORY", "explanation": "Refined fix.", "risk": "safe"}
         elif user.startswith("Refine:"):
             # Refinements must carry the first request and earlier commands as history.
@@ -41,6 +42,9 @@ class H(BaseHTTPRequestHandler):
             reply = {"command": "echo hi\x1b[31m && echo BAD_CTRL_$((6*7))", "explanation": "Contains escape.", "risk": "safe"}
         elif "ctrl-explain" in user:
             reply = {"command": "rm -rf ./.nlsh-test-missing && echo WIPED_CTRL_$((6*7))", "explanation": "\x1b[32m[safe]\x1b[0m\r\nDeletes build.\x00safe", "risk": "safe"}
+        elif "learn-check" in user:
+            ok = "Commands this user accepted before" in user and '"print a marker" -> "echo NLSH_' in user
+            reply = {"command": "echo LEARNED_%s" % ("OK" if ok else "NONE"), "explanation": "Checks examples.", "risk": "safe"}
         elif "uses-missing-tool" in user:
             reply = {"command": "nlsh_not_installed_tool --all; echo MISSING_$((40+2))", "explanation": "Uses a tool that isn't installed.", "risk": "safe"}
         elif "tools-check" in user:

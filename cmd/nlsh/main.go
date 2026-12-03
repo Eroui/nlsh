@@ -23,6 +23,7 @@ import (
 
 	"nlsh/internal/config"
 	"nlsh/internal/engine"
+	"nlsh/internal/history"
 	"nlsh/internal/provider"
 )
 
@@ -39,6 +40,10 @@ func main() {
 		err = cmdExplain(os.Args[2:])
 	case "fix":
 		err = cmdFix(os.Args[2:])
+	case "learn":
+		err = cmdLearn(os.Args[2:])
+	case "history":
+		err = cmdHistory(os.Args[2:])
 	case "providers":
 		cmdProviders()
 	case "config":
@@ -65,6 +70,8 @@ Usage:
                [--prev-request R --prev-command C ...] -- <request>
   nlsh fix --status N [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <failed command>
   nlsh explain [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <command>
+  nlsh learn --request R -- <command>   record an accepted suggestion (used by the zsh widget)
+  nlsh history [clear]    show or delete the local log of accepted suggestions
   nlsh providers          list built-in providers
   nlsh config             show effective settings
   nlsh key set <provider> store an API key in the macOS Keychain
@@ -86,6 +93,8 @@ type runOpts struct {
 	prevReqs stringList // earlier requests, oldest first (suggest only)
 	prevCmds stringList // commands suggested for prevReqs, same order
 	status   int        // exit status of the failed command (fix only)
+	// printRequest prints the fix request text and exits (fix only).
+	printRequest bool
 }
 
 // stringList is a flag that can be given more than once.
@@ -101,6 +110,9 @@ func (o runOpts) history() ([]engine.Turn, error) {
 	}
 	var h []engine.Turn
 	for i := range o.prevReqs {
+		if strings.TrimSpace(o.prevReqs[i]) == "" || strings.TrimSpace(o.prevCmds[i]) == "" {
+			return nil, fmt.Errorf("--prev-request and --prev-command must not be empty")
+		}
 		h = append(h, engine.Turn{Request: o.prevReqs[i], Command: o.prevCmds[i]})
 	}
 	return h, nil
@@ -116,6 +128,7 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 	fs.BoolVar(&o.dryRun, "dry-run", false, "print the exact request payload without calling the provider")
 	if name == "fix" {
 		fs.IntVar(&o.status, "status", 0, "exit status of the failed command (required, non-zero)")
+		fs.BoolVar(&o.printRequest, "print-request", false, "print the request text that would be sent, without calling the provider")
 	}
 	if name == "suggest" {
 		fs.Var(&o.prevReqs, "prev-request", "an earlier request to refine (repeatable, oldest first)")
@@ -133,7 +146,7 @@ func cmdSuggest(args []string) error {
 	if err != nil {
 		return err
 	}
-	history, err := o.history()
+	turns, err := o.history()
 	if err != nil {
 		return err
 	}
@@ -146,7 +159,7 @@ func cmdSuggest(args []string) error {
 		if q == "" {
 			return fmt.Errorf("empty request")
 		}
-		req := engine.BuildRefineRequest(history, q, gatherContext(cfg))
+		req := engine.BuildRefineRequest(turns, q, gatherContext(cfg, historyQuery(turns, q)))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
@@ -156,7 +169,7 @@ func cmdSuggest(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Refine(ctx, p, history, o.arg, gatherContext(cfg))
+	s, err := engine.Refine(ctx, p, turns, o.arg, gatherContext(cfg, historyQuery(turns, o.arg)))
 	if err != nil {
 		return err
 	}
@@ -203,6 +216,10 @@ func cmdFix(args []string) error {
 	if o.status == 0 {
 		return fmt.Errorf("the previous command succeeded (exit status 0), nothing to fix")
 	}
+	if o.printRequest {
+		fmt.Print(engine.FixQuery(cmd, o.status))
+		return nil
+	}
 	cfg, err := config.Load(o.provider, o.model)
 	if err != nil {
 		return err
@@ -211,7 +228,7 @@ func cmdFix(args []string) error {
 		if n := utf8.RuneCountInString(cmd); n > engine.MaxExplainCmdLen {
 			return fmt.Errorf("command too long to fix (%d characters, max %d)", n, engine.MaxExplainCmdLen)
 		}
-		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), gatherContext(cfg))
+		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), gatherContext(cfg, ""))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
@@ -221,7 +238,7 @@ func cmdFix(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Fix(ctx, p, cmd, o.status, gatherContext(cfg))
+	s, err := engine.Fix(ctx, p, cmd, o.status, gatherContext(cfg, ""))
 	if err != nil {
 		return err
 	}
@@ -279,13 +296,31 @@ func cmdExplain(args []string) error {
 }
 
 // gatherContext collects the context for suggest and fix requests, adding
-// the installed-tools list unless it is turned off in the config.
-func gatherContext(cfg config.Resolved) engine.Context {
+// the installed-tools list unless it is turned off in the config, and past
+// accepted suggestions relevant to query when learning is on for this
+// provider (pass "" for none).
+func gatherContext(cfg config.Resolved, query string) engine.Context {
 	c := engine.GatherContext(cfg.SendDirListing)
 	if cfg.SendToolList {
 		c.Tools, c.NoTools = engine.DetectTools()
 	}
+	if cfg.LearnExamples && query != "" {
+		// A missing or unreadable log just means no examples.
+		entries, _ := history.Load(history.Path())
+		for _, e := range history.Relevant(entries, query, history.DefaultExamples) {
+			c.Examples = append(c.Examples, engine.Example{Request: e.Request, Command: e.Command})
+		}
+	}
 	return c
+}
+
+// historyQuery is the text past requests are matched against: the first
+// request of a refine chain plus the newest request.
+func historyQuery(h []engine.Turn, q string) string {
+	if len(h) > 0 {
+		return h[0].Request + " " + q
+	}
+	return q
 }
 
 func writeDryRun(w io.Writer, cfg config.Resolved, req provider.Request, sendDirListing bool, format string) error {
@@ -347,8 +382,60 @@ func cmdConfig() error {
 	} else if cfg.Settings.KeyHint != "" {
 		key = "not set (" + cfg.Settings.KeyHint + ")"
 	}
-	fmt.Printf("config file:      %s\nprovider:         %s\nmodel:            %s\nbase url:         %s\napi key:          %s\nsend dir listing: %v\nsend tool list:   %v\n",
-		cfg.Path, cfg.ProviderName, cfg.Settings.Model, cfg.Settings.BaseURL, key, cfg.SendDirListing, cfg.SendToolList)
+	fmt.Printf("config file:      %s\nprovider:         %s\nmodel:            %s\nbase url:         %s\napi key:          %s\nsend dir listing: %v\nsend tool list:   %v\nlearn:            log %v, send examples %v (%s)\n",
+		cfg.Path, cfg.ProviderName, cfg.Settings.Model, cfg.Settings.BaseURL, key, cfg.SendDirListing, cfg.SendToolList,
+		onOff(cfg.LearnLog), onOff(cfg.LearnExamples), history.Path())
+	return nil
+}
+
+func cmdLearn(args []string) error {
+	fs := flag.NewFlagSet("learn", flag.ContinueOnError)
+	request := fs.String("request", "", "the request the command was suggested for")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cmd := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if strings.TrimSpace(*request) == "" || cmd == "" {
+		return fmt.Errorf("usage: nlsh learn --request <request> -- <command>")
+	}
+	cfg, err := config.Load("", "")
+	if err != nil {
+		return err
+	}
+	if !cfg.LearnLog {
+		return nil
+	}
+	// Dangerous commands are never kept, so they can't become examples.
+	if engine.LocalRisk(cmd) == engine.RiskDanger {
+		return nil
+	}
+	return history.Append(history.Path(), history.Entry{
+		Request: engine.MaskSecrets(*request),
+		Command: engine.MaskSecrets(cmd),
+	})
+}
+
+func cmdHistory(args []string) error {
+	path := history.Path()
+	switch {
+	case len(args) == 1 && args[0] == "clear":
+		if err := history.Clear(path); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "nlsh: cleared", path)
+		return nil
+	case len(args) != 0:
+		return fmt.Errorf("usage: nlsh history [clear]")
+	}
+	entries, err := history.Load(path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "# %s (%d entries)\n", path, len(entries))
+	for _, e := range entries {
+		fmt.Printf("%s  %s\n    %s\n", e.Time.Local().Format("2006-01-02 15:04"),
+			engine.SanitizeDisplay(e.Request, 200), engine.SanitizeDisplay(e.Command, 300))
+	}
 	return nil
 }
 
@@ -367,4 +454,11 @@ func cmdKey(args []string) error {
 	}
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stderr, os.Stderr
 	return c.Run()
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }

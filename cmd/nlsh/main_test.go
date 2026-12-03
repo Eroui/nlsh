@@ -136,3 +136,79 @@ func TestParseRunFlagsFixStatus(t *testing.T) {
 		t.Errorf("missing command: got %v", err)
 	}
 }
+
+func TestLearnAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	hist := filepath.Join(dir, "history.jsonl")
+	t.Setenv("NLSH_HISTORY_FILE", hist)
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_PROVIDER", "")
+	t.Setenv("NLSH_BASE_URL", "")
+	t.Setenv("NLSH_CONFIG", filepath.Join(dir, "missing.json"))
+
+	if err := cmdLearn([]string{"--request", "find go files", "--", "fd", "-e", "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdLearn([]string{"--request", "clean up", "--", "rm -rf ./build"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdLearn([]string{"--request", "call api", "--", "curl -H 'Authorization: Bearer s3cret' x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdLearn([]string{"--", "ls"}); err == nil {
+		t.Error("learn without --request was accepted")
+	}
+	b, _ := os.ReadFile(hist)
+	if !strings.Contains(string(b), "fd -e go") || strings.Contains(string(b), "rm -rf") || strings.Contains(string(b), "s3cret") {
+		t.Errorf("history file:\n%s", b)
+	}
+
+	cfg, err := config.Load("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := gatherContext(cfg, "find big go files")
+	if len(c.Examples) != 1 || c.Examples[0].Command != "fd -e go" {
+		t.Errorf("examples = %+v", c.Examples)
+	}
+	cfg.LearnExamples = false
+	if c := gatherContext(cfg, "find big go files"); len(c.Examples) != 0 {
+		t.Errorf("examples sent with LearnExamples off: %+v", c.Examples)
+	}
+
+	off := filepath.Join(dir, "off.json")
+	if err := os.WriteFile(off, []byte(`{"learn": false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NLSH_CONFIG", off)
+	if err := cmdLearn([]string{"--request", "new one", "--", "echo new"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(hist); strings.Contains(string(b), "echo new") {
+		t.Error(`learned with "learn": false`)
+	}
+
+	if err := cmdHistory([]string{"clear"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(hist); !os.IsNotExist(err) {
+		t.Errorf("history not cleared: %v", err)
+	}
+	if err := cmdHistory([]string{"bogus"}); err == nil {
+		t.Error("bogus history subcommand accepted")
+	}
+}
+
+func TestFixPrintRequestAndBlankHistory(t *testing.T) {
+	o, err := parseRunFlags("suggest", []string{"--prev-request", " ", "--prev-command", "ls", "--", "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.history(); err == nil {
+		t.Error("blank --prev-request accepted")
+	}
+	o, err = parseRunFlags("fix", []string{"--print-request", "--status", "127", "--", "gti", "status"})
+	if err != nil || !o.printRequest {
+		t.Fatalf("print-request not parsed: %+v %v", o, err)
+	}
+}
