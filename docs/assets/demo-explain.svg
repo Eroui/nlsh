@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 270" width="860" height="270" role="img" aria-label="Terminal demo showing Ctrl+X ? inline command explanation with caution highlight and missing tool warning">
+  <defs>
+    <clipPath id="winExplain">
+      <rect x="1" y="1" width="858" height="268" rx="12"/>
+    </clipPath>
+    <style>
+      .mono { font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, Menlo, Monaco, Consolas, monospace; font-size: 14px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 12px; }
+      .pill { font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+
+      @keyframes baseLine {
+        0%, 44.5% { opacity: 1; }
+        45%, 100% { opacity: 0; }
+      }
+      @keyframes keyPress {
+        0%, 13.5% { opacity: 0; transform: scale(0.95); }
+        14%, 44.5% { opacity: 1; transform: scale(1); }
+        45%, 100% { opacity: 0; }
+      }
+      @keyframes thinkExp {
+        0%, 21.5% { opacity: 0; }
+        22%, 44.5% { opacity: 1; }
+        45%, 100% { opacity: 0; }
+      }
+      @keyframes resExp {
+        0%, 44.5% { opacity: 0; }
+        45%, 98% { opacity: 1; }
+        99%, 100% { opacity: 0; }
+      }
+      @keyframes resWarn {
+        0%, 61.5% { opacity: 0; }
+        62%, 98% { opacity: 1; }
+        99%, 100% { opacity: 0; }
+      }
+
+      .exp-base { animation: baseLine 10s linear infinite; }
+      .exp-key { animation: keyPress 10s linear infinite; transform-origin: 785px 68px; }
+      .exp-think { animation: thinkExp 10s linear infinite; }
+      .exp-res { animation: resExp 10s linear infinite; }
+      .exp-warn { animation: resWarn 10s linear infinite; }
+
+      .static-only { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        .anim-only { display: none; }
+        .static-only { display: inline; }
+      }
+    </style>
+  </defs>
+
+  <g clip-path="url(#winExplain)">
+    <rect x="0" y="0" width="860" height="270" fill="#0D1117"/>
+    <rect x="0" y="0" width="860" height="38" fill="#161B22"/>
+    <line x1="0" y1="38" x2="860" y2="38" stroke="#30363D" stroke-width="1"/>
+
+    <circle cx="22" cy="19" r="6" fill="#FF5F56"/>
+    <circle cx="42" cy="19" r="6" fill="#FFBD2E"/>
+    <circle cx="62" cy="19" r="6" fill="#27C93F"/>
+    <text x="430" y="23" text-anchor="middle" class="title" fill="#8B949E">zsh — Ctrl+X ? inline explain &amp; PATH check</text>
+
+    <rect x="708" y="8" width="134" height="22" rx="11" fill="#0D1117" stroke="#30363D"/>
+    <circle cx="722" cy="19" r="3" fill="#FBBF24"/>
+    <text x="732" y="23" class="pill" fill="#FBBF24">explain · PATH</text>
+
+    <g class="anim-only mono">
+      <g class="exp-base">
+        <text x="24" y="74" fill="#38BDF8" font-weight="700">%</text>
+        <text x="42" y="74" fill="#E6EDF3">tar -xzvf release.tar.gz -C /tmp</text>
+      </g>
+      <g class="exp-key">
+        <rect x="736" y="56" width="100" height="24" rx="6" fill="#1E293B" stroke="#38BDF8"/>
+        <text x="786" y="72" text-anchor="middle" class="pill" fill="#7DD3FC">Ctrl+X ?</text>
+      </g>
+      <g class="exp-think">
+        <text x="24" y="102" fill="#8B949E">nlsh: explaining "tar -xzvf release.tar.gz -C /tmp"...</text>
+      </g>
+
+      <g class="exp-res">
+        <text x="24" y="74" fill="#38BDF8" font-weight="700">%</text>
+        <text x="42" y="74" fill="#FBBF24">tar -xzvf release.tar.gz -C /tmp</text>
+        <text x="24" y="102" fill="#FBBF24" font-weight="700">[caution]</text>
+        <text x="106" y="102" fill="#C9D1D9">Extracts release.tar.gz into /tmp, overwriting files.</text>
+        <text x="24" y="128" fill="#6E7681" xml:space="preserve">Enter: run   Esc: cancel   (or edit it first)</text>
+      </g>
+
+      <g class="exp-warn">
+        <line x1="24" y1="154" x2="836" y2="154" stroke="#21262D" stroke-width="1"/>
+        <text x="24" y="184" fill="#38BDF8" font-weight="700">%</text>
+        <text x="42" y="184" fill="#E6EDF3">rg "ListenAndServe" ./internal</text>
+        <text x="24" y="212" fill="#3FB950" font-weight="700">[safe]</text>
+        <text x="82" y="212" fill="#C9D1D9">Searches for ListenAndServe inside ./internal with ripgrep.</text>
+        <text x="24" y="238" fill="#FBBF24">nlsh: warning: "rg" is not installed (not found on PATH)</text>
+      </g>
+    </g>
+
+    <g class="static-only mono">
+      <text x="24" y="74" fill="#38BDF8" font-weight="700">%</text>
+      <text x="42" y="74" fill="#FBBF24">tar -xzvf release.tar.gz -C /tmp</text>
+      <text x="24" y="102" fill="#FBBF24" font-weight="700">[caution]</text>
+      <text x="106" y="102" fill="#C9D1D9">Extracts release.tar.gz into /tmp, overwriting files.</text>
+      <text x="24" y="128" fill="#6E7681" xml:space="preserve">Enter: run   Esc: cancel   (or edit it first)</text>
+
+      <line x1="24" y1="154" x2="836" y2="154" stroke="#21262D" stroke-width="1"/>
+      <text x="24" y="184" fill="#38BDF8" font-weight="700">%</text>
+      <text x="42" y="184" fill="#E6EDF3">rg "ListenAndServe" ./internal</text>
+      <text x="24" y="212" fill="#3FB950" font-weight="700">[safe]</text>
+      <text x="82" y="212" fill="#C9D1D9">Searches for ListenAndServe inside ./internal with ripgrep.</text>
+      <text x="24" y="238" fill="#FBBF24">nlsh: warning: "rg" is not installed (not found on PATH)</text>
+    </g>
+  </g>
+
+  <rect x="1" y="1" width="858" height="268" rx="12" fill="none" stroke="#30363D" stroke-width="1.5"/>
+</svg>

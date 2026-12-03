@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 260" width="860" height="260" role="img" aria-label="Terminal demo showing ? fix recovering from a failed gti status command">
+  <defs>
+    <clipPath id="winFix">
+      <rect x="1" y="1" width="858" height="258" rx="12"/>
+    </clipPath>
+    <clipPath id="typeBad">
+      <rect x="42" y="54" width="120" height="26" class="clip-bad"/>
+    </clipPath>
+    <clipPath id="typeFix">
+      <rect x="42" y="118" width="90" height="26" class="clip-fix"/>
+    </clipPath>
+    <style>
+      .mono { font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, Menlo, Monaco, Consolas, monospace; font-size: 14px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 12px; }
+      .pill { font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+
+      @keyframes revBad {
+        0% { transform: translateX(-120px); }
+        12%, 100% { transform: translateX(0px); }
+      }
+      @keyframes errShow {
+        0%, 12.5% { opacity: 0; }
+        13%, 100% { opacity: 1; }
+      }
+      @keyframes promptFix {
+        0%, 22.5% { opacity: 0; }
+        23%, 55.5% { opacity: 1; }
+        56%, 100% { opacity: 0; }
+      }
+      @keyframes revFix {
+        0%, 23% { transform: translateX(-90px); }
+        34%, 100% { transform: translateX(0px); }
+      }
+      @keyframes thinkFix {
+        0%, 35.5% { opacity: 0; }
+        36%, 55.5% { opacity: 1; }
+        56%, 100% { opacity: 0; }
+      }
+      @keyframes resultFix {
+        0%, 55.5% { opacity: 0; }
+        56%, 98% { opacity: 1; }
+        99%, 100% { opacity: 0; }
+      }
+      @keyframes blink {
+        0%, 49% { opacity: 1; }
+        50%, 100% { opacity: 0.15; }
+      }
+
+      .clip-bad { animation: revBad 10s steps(10, end) infinite; }
+      .err-line { animation: errShow 10s linear infinite; }
+      .fix-prompt { animation: promptFix 10s linear infinite; }
+      .clip-fix { animation: revFix 10s steps(5, end) infinite; }
+      .fix-think { animation: thinkFix 10s linear infinite; }
+      .fix-result { animation: resultFix 10s linear infinite; }
+      .cursor { animation: blink 1s infinite; }
+
+      .static-only { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        .anim-only { display: none; }
+        .static-only { display: inline; }
+      }
+    </style>
+  </defs>
+
+  <g clip-path="url(#winFix)">
+    <rect x="0" y="0" width="860" height="260" fill="#0D1117"/>
+    <rect x="0" y="0" width="860" height="38" fill="#161B22"/>
+    <line x1="0" y1="38" x2="860" y2="38" stroke="#30363D" stroke-width="1"/>
+
+    <circle cx="22" cy="19" r="6" fill="#FF5F56"/>
+    <circle cx="42" cy="19" r="6" fill="#FFBD2E"/>
+    <circle cx="62" cy="19" r="6" fill="#27C93F"/>
+    <text x="430" y="23" text-anchor="middle" class="title" fill="#8B949E">zsh — ? fix failed command</text>
+
+    <rect x="766" y="8" width="76" height="22" rx="11" fill="#0D1117" stroke="#30363D"/>
+    <circle cx="780" cy="19" r="3" fill="#3FB950"/>
+    <text x="790" y="23" class="pill" fill="#3FB950">? fix</text>
+
+    <g class="anim-only mono">
+      <text x="24" y="74" fill="#38BDF8" font-weight="700">%</text>
+      <text x="42" y="74" fill="#F0F6FC" clip-path="url(#typeBad)">gti status</text>
+
+      <g class="err-line">
+        <text x="24" y="100" fill="#F87171">zsh: command not found: gti</text>
+      </g>
+
+      <g class="fix-prompt">
+        <text x="24" y="138" fill="#38BDF8" font-weight="700">%</text>
+        <text x="42" y="138" fill="#F0F6FC" clip-path="url(#typeFix)">? fix</text>
+      </g>
+      <g class="fix-think">
+        <text x="24" y="166" fill="#8B949E">nlsh: fixing "gti status" (exit 127)...</text>
+      </g>
+
+      <g class="fix-result">
+        <text x="24" y="138" fill="#38BDF8" font-weight="700">%</text>
+        <text x="42" y="138" fill="#E6EDF3">git status</text>
+        <rect x="132" y="125" width="9" height="16" rx="1.5" fill="#7DD3FC" class="cursor"/>
+        <text x="24" y="166" fill="#3FB950" font-weight="700">[safe]</text>
+        <text x="82" y="166" fill="#C9D1D9">Fixes typo "gti" -&gt; "git" to show working tree status.</text>
+        <text x="24" y="192" fill="#6E7681" xml:space="preserve">Enter: run   Esc: cancel   (or edit it first)</text>
+        <text x="24" y="230" class="pill" fill="#6E7681">Sends only the failed command line and exit code (127) — never command output.</text>
+      </g>
+    </g>
+
+    <g class="static-only mono">
+      <text x="24" y="74" fill="#38BDF8" font-weight="700">%</text>
+      <text x="42" y="74" fill="#F0F6FC">gti status</text>
+      <text x="24" y="100" fill="#F87171">zsh: command not found: gti</text>
+      <text x="24" y="138" fill="#38BDF8" font-weight="700">%</text>
+      <text x="42" y="138" fill="#E6EDF3">git status</text>
+      <text x="24" y="166" fill="#3FB950" font-weight="700">[safe]</text>
+      <text x="82" y="166" fill="#C9D1D9">Fixes typo "gti" -&gt; "git" to show working tree status.</text>
+      <text x="24" y="192" fill="#6E7681" xml:space="preserve">Enter: run   Esc: cancel   (or edit it first)</text>
+      <text x="24" y="230" class="pill" fill="#6E7681">Sends only the failed command line and exit code (127) — never command output.</text>
+    </g>
+  </g>
+
+  <rect x="1" y="1" width="858" height="258" rx="12" fill="none" stroke="#30363D" stroke-width="1.5"/>
+</svg>
