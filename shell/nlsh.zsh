@@ -1,5 +1,6 @@
 # nlsh zsh integration:
 #   - "? <what you want>" + Enter replaces the line with a suggested command.
+#   - While a suggestion is shown, "? <change>" + Enter refines it in place.
 #   - "?? <command>" + Enter (or Ctrl+X ? on any typed line) explains it and
 #     flags its risk.
 # Enter runs it, Esc cancels (restores your original line). Nothing runs on its own.
@@ -15,13 +16,20 @@ if [[ -z $NLSH_BIN ]]; then
   [[ -x $NLSH_BIN ]] || NLSH_BIN=nlsh
 fi
 
-typeset -g _nlsh_original='' _nlsh_risk='' _nlsh_reply=''
+typeset -g _nlsh_original='' _nlsh_risk='' _nlsh_reply='' _nlsh_kind=''
 typeset -gi _nlsh_active=0
+# Requests and the commands suggested for them, oldest first, so "? <change>"
+# can refine the shown suggestion. Only set while a suggestion (not an
+# explanation) is shown.
+typeset -ga _nlsh_hist_reqs _nlsh_hist_cmds
 
 _nlsh_reset() {
   _nlsh_active=0
   _nlsh_original=''
   _nlsh_risk=''
+  _nlsh_kind=''
+  _nlsh_hist_reqs=()
+  _nlsh_hist_cmds=()
   region_highlight=("${(@)region_highlight:#*nlsh*}")
 }
 
@@ -114,6 +122,62 @@ _nlsh_run_explain() {
   fi
 
   _nlsh_present "$orig" "$cmd" "$explain" "$risk" "$replace_buf"
+  _nlsh_kind=explain
+  _nlsh_hist_reqs=()
+  _nlsh_hist_cmds=()
+}
+
+# Ask for a suggestion for $1 and show it. $2 is the line Esc brings back.
+# When $3 is 1, $1 refines the suggestion on screen: the earlier requests and
+# commands go along as history, and Esc still brings back the first request.
+_nlsh_run_suggest() {
+  local query=$1 orig=$2 refine=$3
+  local -a hist
+  local i
+  if (( refine )); then
+    for i in {1..$#_nlsh_hist_reqs}; do
+      hist+=(--prev-request "$_nlsh_hist_reqs[i]" --prev-command "$_nlsh_hist_cmds[i]")
+    done
+    zle -M "nlsh: refining with \"$query\"..."
+  else
+    zle -M "nlsh: thinking about \"$query\"..."
+  fi
+  zle -R
+
+  _nlsh_call suggest --format=zsh "${hist[@]}" -- "$query" || return 1
+
+  local -a parts
+  parts=("${(@0)_nlsh_reply}")
+  if (( $#parts != 3 )); then
+    zle -M "nlsh: unexpected output format (got $#parts fields, want 3)"
+    return 1
+  fi
+  local cmd=$parts[1] explain=$parts[2] risk=$parts[3]
+
+  if [[ $risk != (safe|caution|danger) ]]; then
+    zle -M 'nlsh: unexpected risk level'
+    return 1
+  fi
+
+  local cmd_check=${cmd//[$'\n\t']/}
+  if [[ $cmd_check == *[[:cntrl:]]* || $explain == *[[:cntrl:]]* ]]; then
+    zle -M 'nlsh: rejected output containing control characters'
+    return 1
+  fi
+
+  if [[ -z $cmd ]]; then
+    zle -M "nlsh: ${explain:-no command suggested}"
+    return 1
+  fi
+
+  local -a reqs cmds
+  if (( refine )); then
+    reqs=("${_nlsh_hist_reqs[@]}") cmds=("${_nlsh_hist_cmds[@]}")
+  fi
+  _nlsh_present "$orig" "$cmd" "$explain" "$risk" 1
+  _nlsh_kind=suggest
+  _nlsh_hist_reqs=("${reqs[@]}" "$query")
+  _nlsh_hist_cmds=("${cmds[@]}" "$cmd")
 }
 
 # Strip leading and trailing whitespace from $1 into $REPLY.
@@ -123,7 +187,7 @@ _nlsh_trim() {
 }
 
 _nlsh_accept_line() {
-  if (( ! _nlsh_active )) && [[ $BUFFER == '??'* ]]; then
+  if [[ $BUFFER == '??'* ]]; then
     local REPLY
     _nlsh_trim "${BUFFER#\?\?}"
     local cmd=$REPLY
@@ -131,49 +195,32 @@ _nlsh_accept_line() {
       zle -M 'nlsh: type a command after "??", e.g.  ?? rm -rf ./build'
       return
     fi
-    _nlsh_run_explain "$cmd" "$BUFFER" 1
+    local orig=$BUFFER
+    (( _nlsh_active )) && orig=$_nlsh_original
+    _nlsh_run_explain "$cmd" "$orig" 1
     return
   fi
 
-  if (( ! _nlsh_active )) && [[ $BUFFER == '?'* ]]; then
+  if [[ $BUFFER == '?'* ]]; then
     local REPLY
     _nlsh_trim "${BUFFER#\?}"
     local query=$REPLY
+    # "? <change>" while a suggestion is shown refines that suggestion.
+    local refine=0
+    (( _nlsh_active )) && [[ $_nlsh_kind == suggest ]] && (( $#_nlsh_hist_reqs )) && refine=1
     if [[ -z $query ]]; then
-      zle -M 'nlsh: type a request after "?", e.g.  ? show the 5 biggest files here'
+      if (( refine )); then
+        zle -M 'nlsh: type a change after "?", e.g.  ? only .go files'
+      else
+        zle -M 'nlsh: type a request after "?", e.g.  ? show the 5 biggest files here'
+      fi
       return
     fi
-
-    zle -M "nlsh: thinking about \"$query\"..."
-    zle -R
-
-    _nlsh_call suggest --format=zsh -- "$query" || return
-
-    local -a parts
-    parts=("${(@0)_nlsh_reply}")
-    if (( $#parts != 3 )); then
-      zle -M "nlsh: unexpected output format (got $#parts fields, want 3)"
-      return
+    if (( refine )); then
+      _nlsh_run_suggest "$query" "$_nlsh_original" 1
+    else
+      _nlsh_run_suggest "$query" "$BUFFER" 0
     fi
-    local cmd=$parts[1] explain=$parts[2] risk=$parts[3]
-
-    if [[ $risk != (safe|caution|danger) ]]; then
-      zle -M 'nlsh: unexpected risk level'
-      return
-    fi
-
-    local cmd_check=${cmd//[$'\n\t']/}
-    if [[ $cmd_check == *[[:cntrl:]]* || $explain == *[[:cntrl:]]* ]]; then
-      zle -M 'nlsh: rejected output containing control characters'
-      return
-    fi
-
-    if [[ -z $cmd ]]; then
-      zle -M "nlsh: ${explain:-no command suggested}"
-      return
-    fi
-
-    _nlsh_present "$BUFFER" "$cmd" "$explain" "$risk" 1
     return
   fi
 

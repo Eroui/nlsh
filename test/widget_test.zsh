@@ -258,6 +258,47 @@ expect "?? explain sanitises control chars" '[safe] [safe] Stripped explanation.
 zpty -n -w sh $'\e'; sleep 0.8
 zpty -n -w sh $'\x15\r'
 
+# 19b. "? <change>" while a suggestion is shown refines it, with history.
+zpty -n -w sh $'? print a marker\r'
+expect "refine: first suggestion shown" 'NLSH_$((40+2))'
+zpty -n -w sh $'\x15? only the refined one\r'
+expect "refine: refined suggestion shown" 'REFINED_1_$((40+2))'
+zpty -n -w sh $'\x15? and refine again\r'
+expect "refine: second refinement keeps full history" 'REFINED_2_$((40+2))'
+zpty -n -w sh $'\r'
+expect "refine: Enter runs the refined command" 'REFINED_2_42'
+
+# 19c. Esc after a refinement brings back the first request.
+zpty -n -w sh $'? print a marker\r'
+expect "refine: suggestion shown for Esc test" 'NLSH_$((40+2))'
+zpty -n -w sh $'\x15? only the refined one\r'
+expect "refine: refined for Esc test" 'REFINED_1_$((40+2))'
+zpty -n -w sh $'\e'; sleep 0.8
+expect "refine: Esc cancels" 'cancelled'
+zpty -n -w sh $'\x01\x04echo REFINE_RESTORED\r'
+expect "refine: Esc restored the first request" $'REFINE_RESTORED print a marker\r\n'
+
+# 19d. A refinement that turns dangerous still needs Enter + y.
+zpty -n -w sh $'? print a marker\r'
+expect "refine: suggestion shown for danger test" 'NLSH_$((40+2))'
+zpty -n -w sh $'\x15? wipe it instead\r'
+expect "refine: danger flagged" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "refine: Enter on danger asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect_not "refine: n does not run it" 'REFINE_WIPED_42' 1.5
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
+# 19e. "?" after an explanation starts a fresh request, not a refinement.
+zpty -n -w sh $'?? echo something\r'
+expect "refine: explanation shown" '[safe] Explains the command.'
+zpty -n -w sh $'\x15? print a marker\r'
+expect "refine: ? after ?? is a fresh suggestion" 'NLSH_$((40+2))'
+expect_not "refine: no refinement after ??" 'REFINED_' 1.0
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
 # 20. Malformed explain outputs from NLSH_BIN fail closed without executing.
 run_sync "NLSH_BIN=$tmpdir/explain_one_field.sh"
 zpty -n -w sh $'?? echo BAD_EXP1_$((6*7))\r'
