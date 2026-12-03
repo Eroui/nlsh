@@ -139,3 +139,33 @@ func TestAPIKeyScoping(t *testing.T) {
 		t.Errorf("scoped via NLSH_API_KEY_PROVIDER got key=%q hint=%q", cfg.Settings.APIKey, cfg.Settings.KeyHint)
 	}
 }
+
+func TestSendToolList(t *testing.T) {
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_PROVIDER", "")
+	t.Setenv("NLSH_MODEL", "")
+	t.Setenv("NLSH_BASE_URL", "")
+	t.Setenv("NLSH_API_KEY", "")
+
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	cfg, err := Load("groq", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.SendToolList {
+		t.Error("SendToolList defaults to false, want true")
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"send_tool_list": false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NLSH_CONFIG", cfgPath)
+	cfg, err = Load("ollama", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SendToolList {
+		t.Error(`"send_tool_list": false was ignored`)
+	}
+}

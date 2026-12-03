@@ -70,8 +70,42 @@ _nlsh_call() {
   return 0
 }
 
+# Set $REPLY to the program the command line in $1 starts with, skipping
+# variable assignments and wrappers like env or nohup. Empty if none is found
+# or the command starts with sudo or doas.
+_nlsh_first_word() {
+  setopt localoptions extendedglob
+  REPLY=''
+  local w
+  local -a words=(${(z)1})
+  for w in $words; do
+    [[ $w == [[:alpha:]_][[:alnum:]_]#=* ]] && continue
+    # sudo and doas run with their own PATH and take flags with arguments,
+    # so what follows them isn't checked.
+    [[ $w == (sudo|doas) ]] && return
+    [[ $w == (env|nohup|time|command|builtin|exec|noglob|nice) ]] && continue
+    [[ $w == -* ]] && continue   # flags of those wrappers, e.g. env -i
+    REPLY=${(Q)w}
+    return
+  done
+}
+
+# Set $REPLY to a warning if the command in $1 starts with something this
+# shell can't run (not a command on PATH, alias, function, builtin or keyword).
+_nlsh_check_installed() {
+  REPLY=''
+  _nlsh_first_word "$1"
+  local w=$REPLY
+  REPLY=''
+  [[ -z $w || $w == */* ]] && return   # paths are left to the shell
+  whence -- "$w" >/dev/null 2>&1 && return
+  local shown=${w//[[:cntrl:]]/}
+  (( $#shown > 40 )) && shown="${shown[1,39]}…"
+  REPLY="warning: \"$shown\" is not installed (not found on PATH)"
+}
+
 _nlsh_present() {
-  local orig=$1 cmd=$2 explain=$3 risk=$4 replace_buf=$5
+  local orig=$1 cmd=$2 explain=$3 risk=$4 replace_buf=$5 warn=$6
   local tag color
   case $risk in
     danger)  tag='DANGER'; color='fg=red,bold' ;;
@@ -94,7 +128,9 @@ _nlsh_present() {
 
   local keys='Enter: run   Esc: cancel   (or edit it first)'
   [[ $risk == danger ]] && keys='Enter, then y: run   Esc: cancel   (or edit it first)'
-  zle -M "[$tag] $explain"$'\n'"$keys"
+  local msg="[$tag] $explain"
+  [[ -n $warn ]] && msg+=$'\n'"nlsh: $warn"
+  zle -M "$msg"$'\n'"$keys"
 }
 
 _nlsh_run_explain() {
@@ -185,7 +221,9 @@ _nlsh_show_suggestion() {
   if (( refine )); then
     reqs=("${_nlsh_hist_reqs[@]}") cmds=("${_nlsh_hist_cmds[@]}")
   fi
-  _nlsh_present "$orig" "$cmd" "$explain" "$risk" 1
+  local REPLY
+  _nlsh_check_installed "$cmd"
+  _nlsh_present "$orig" "$cmd" "$explain" "$risk" 1 "$REPLY"
   _nlsh_kind=suggest
   _nlsh_hist_reqs=("${reqs[@]}" "$query")
   _nlsh_hist_cmds=("${cmds[@]}" "$cmd")

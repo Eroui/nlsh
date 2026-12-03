@@ -146,7 +146,7 @@ func cmdSuggest(args []string) error {
 		if q == "" {
 			return fmt.Errorf("empty request")
 		}
-		req := engine.BuildRefineRequest(history, q, engine.GatherContext(cfg.SendDirListing))
+		req := engine.BuildRefineRequest(history, q, gatherContext(cfg))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
@@ -156,7 +156,7 @@ func cmdSuggest(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Refine(ctx, p, history, o.arg, engine.GatherContext(cfg.SendDirListing))
+	s, err := engine.Refine(ctx, p, history, o.arg, gatherContext(cfg))
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func cmdFix(args []string) error {
 		if n := utf8.RuneCountInString(cmd); n > engine.MaxExplainCmdLen {
 			return fmt.Errorf("command too long to fix (%d characters, max %d)", n, engine.MaxExplainCmdLen)
 		}
-		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), engine.GatherContext(cfg.SendDirListing))
+		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), gatherContext(cfg))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
 	p, err := provider.New(cfg.ProviderName, cfg.Settings)
@@ -221,7 +221,7 @@ func cmdFix(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Fix(ctx, p, cmd, o.status, engine.GatherContext(cfg.SendDirListing))
+	s, err := engine.Fix(ctx, p, cmd, o.status, gatherContext(cfg))
 	if err != nil {
 		return err
 	}
@@ -276,6 +276,16 @@ func cmdExplain(args []string) error {
 		fmt.Printf("[%s] %s\n", e.Risk, e.Explanation)
 	}
 	return nil
+}
+
+// gatherContext collects the context for suggest and fix requests, adding
+// the installed-tools list unless it is turned off in the config.
+func gatherContext(cfg config.Resolved) engine.Context {
+	c := engine.GatherContext(cfg.SendDirListing)
+	if cfg.SendToolList {
+		c.Tools, c.NoTools = engine.DetectTools()
+	}
+	return c
 }
 
 func writeDryRun(w io.Writer, cfg config.Resolved, req provider.Request, sendDirListing bool, format string) error {
@@ -337,8 +347,8 @@ func cmdConfig() error {
 	} else if cfg.Settings.KeyHint != "" {
 		key = "not set (" + cfg.Settings.KeyHint + ")"
 	}
-	fmt.Printf("config file:      %s\nprovider:         %s\nmodel:            %s\nbase url:         %s\napi key:          %s\nsend dir listing: %v\n",
-		cfg.Path, cfg.ProviderName, cfg.Settings.Model, cfg.Settings.BaseURL, key, cfg.SendDirListing)
+	fmt.Printf("config file:      %s\nprovider:         %s\nmodel:            %s\nbase url:         %s\napi key:          %s\nsend dir listing: %v\nsend tool list:   %v\n",
+		cfg.Path, cfg.ProviderName, cfg.Settings.Model, cfg.Settings.BaseURL, key, cfg.SendDirListing, cfg.SendToolList)
 	return nil
 }
 

@@ -698,3 +698,48 @@ func TestBuildRefineRequestMasksSecretsInHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectTools(t *testing.T) {
+	onPath := map[string]bool{"rg": true, "jq": true, "fdfind": true, "batcat": true, "bat": true}
+	found, missing := detectTools(func(n string) bool { return onPath[n] })
+
+	has := func(list []string, n string) bool {
+		for _, x := range list {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range []string{"rg", "jq", "fdfind", "bat"} {
+		if !has(found, n) {
+			t.Errorf("%s not reported as installed: %v", n, found)
+		}
+	}
+	if has(found, "batcat") || has(found, "fd") || has(missing, "fd") || has(missing, "bat") {
+		t.Errorf("aliases handled wrongly: found %v, missing %v", found, missing)
+	}
+	if !has(missing, "gh") || has(missing, "rg") {
+		t.Errorf("missing = %v", missing)
+	}
+	if len(found)+len(missing) != len(KnownTools) {
+		t.Errorf("got %d tools, want %d", len(found)+len(missing), len(KnownTools))
+	}
+}
+
+func TestBuildRequestIncludesTools(t *testing.T) {
+	c := Context{OS: "linux", Shell: "zsh", Cwd: "~", Tools: []string{"rg", "fdfind"}, NoTools: []string{"bat"}}
+	req := BuildRequest("find todo comments", c)
+	msg := req.Messages[0].Content
+	if !strings.Contains(msg, "Installed tools: rg, fdfind\n") || !strings.Contains(msg, "Not installed: bat\n") {
+		t.Errorf("tools missing from request:\n%s", msg)
+	}
+	if !strings.Contains(req.System, "never use a tool listed as not installed") {
+		t.Errorf("system prompt has no tools rule:\n%s", req.System)
+	}
+
+	plain := BuildRequest("x", Context{OS: "linux", Shell: "zsh", Cwd: "~"})
+	if strings.Contains(plain.Messages[0].Content, "Installed tools") || strings.Contains(plain.Messages[0].Content, "Not installed") {
+		t.Errorf("tools lines sent without tools:\n%s", plain.Messages[0].Content)
+	}
+}

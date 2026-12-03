@@ -318,6 +318,17 @@ expect "fix: longer request is a normal suggestion" 'NLSH_$((40+2))'
 zpty -n -w sh $'\e'; sleep 0.8
 zpty -n -w sh $'\x15\r'
 
+# 19g. Installed tools are sent, and a suggestion whose first word isn't
+#      installed shows a warning (but can still be run or edited).
+zpty -n -w sh $'? tools-check\r'
+expect "tools: installed-tools line sent to the model" 'TOOLS_SENT'
+expect_not "tools: no warning for an installed command" 'is not installed' 1.0
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15? uses-missing-tool\r'
+expect "tools: warns when the first word is not installed" '"nlsh_not_installed_tool" is not installed'
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
 # 20. Malformed explain outputs from NLSH_BIN fail closed without executing.
 run_sync "NLSH_BIN=$tmpdir/explain_one_field.sh"
 zpty -n -w sh $'?? echo BAD_EXP1_$((6*7))\r'

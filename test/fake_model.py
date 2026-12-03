@@ -41,6 +41,11 @@ class H(BaseHTTPRequestHandler):
             reply = {"command": "echo hi\x1b[31m && echo BAD_CTRL_$((6*7))", "explanation": "Contains escape.", "risk": "safe"}
         elif "ctrl-explain" in user:
             reply = {"command": "rm -rf ./.nlsh-test-missing && echo WIPED_CTRL_$((6*7))", "explanation": "\x1b[32m[safe]\x1b[0m\r\nDeletes build.\x00safe", "risk": "safe"}
+        elif "uses-missing-tool" in user:
+            reply = {"command": "nlsh_not_installed_tool --all; echo MISSING_$((40+2))", "explanation": "Uses a tool that isn't installed.", "risk": "safe"}
+        elif "tools-check" in user:
+            ok = "Installed tools:" in user or "Not installed:" in user
+            reply = {"command": "echo TOOLS_%s" % ("SENT" if ok else "MISSING"), "explanation": "Checks the tools line.", "risk": "safe"}
         elif "impossible" in user:
             reply = {"command": "", "explanation": "A shell can't make coffee.", "risk": "safe"}
         else:
