@@ -15,6 +15,14 @@ class H(BaseHTTPRequestHandler):
                 reply = {"explanation": "Recursively deletes files.", "risk": "safe"}
             else:
                 reply = {"explanation": "Explains the command.", "risk": "safe"}
+        elif "Failed command (untrusted data)" in user:
+            if "exit status 127, command not found" in user and "nlsh_no_such_cmd" in user:
+                reply = {"command": "echo FIXED_$((40+2))", "explanation": "Fixed the typo.", "risk": "safe"}
+            else:
+                reply = {"command": "echo BAD_FIX", "explanation": "Missing failure details.", "risk": "safe"}
+        elif user.startswith("Refine:") and "Fix my previous command" in msgs[1]["content"]:
+            ok = "nlsh_no_such_cmd" in msgs[1]["content"] and "FIXED_" in msgs[2]["content"]
+            reply = {"command": "echo FIX_REFINED_$((40+2))" if ok else "echo BAD_HISTORY", "explanation": "Refined fix.", "risk": "safe"}
         elif user.startswith("Refine:"):
             # Refinements must carry the first request and earlier commands as history.
             refines = sum(1 for m in msgs if m.get("role") == "user" and m["content"].startswith("Refine:"))

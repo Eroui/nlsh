@@ -31,6 +31,9 @@ Terminal.app, inside tmux, over SSH. There's no new app to learn.
   type `? <change>` (for example `? only .go files`) and press **Enter**. The
   suggestion is refined in place, keeping what you asked before. Refine as many
   times as you like; **Esc** brings back your first request.
+- A command just failed? Type `? fix` and press **Enter**. nlsh sends the
+  failed command line and its exit status (not its output) and suggests a
+  corrected command, which you can run, edit or refine like any suggestion.
 - **Nothing runs without your Enter.** Keys typed while nlsh is thinking are
   discarded, so an impatient extra Enter can't run a command you haven't seen.
 - Risky commands (`rm -rf`, `sudo`, force-push, `curl | sh`, ...) are flagged
@@ -165,6 +168,7 @@ nlsh suggest --format=json -- list docker containers
 nlsh suggest --provider groq --model llama-3.1-8b-instant -- show disk usage
 nlsh suggest --dry-run -- show disk usage         # show exact payload without calling the model
 nlsh suggest --prev-request "list files" --prev-command "ls" -- only .go files   # refine an earlier suggestion
+nlsh fix --status 127 -- gti status              # suggest a fix for a command that failed
 nlsh explain -- find . -name '*.log' -delete      # explain a command and print its risk tag
 nlsh explain --format=json -- rm -rf ./build
 nlsh explain --dry-run -- rm -rf ./build
@@ -183,12 +187,15 @@ itself to the active provider; common secret patterns (`Bearer` tokens,
 `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=` values, and `mysql -p...`) are
 redacted before sending and commands longer than 2,000 characters are refused,
 but you should still avoid explaining lines containing secrets with a cloud
-provider. Refining a suggestion with `? <change>` resends your earlier requests
+provider. `? fix` sends the last command line you ran and its exit status
+(never its output), with the same secret redaction and 2,000-character limit,
+plus the folder listing when that is enabled. Refining a suggestion with `? <change>` resends your earlier requests
 in that chain and the commands suggested for them (the first and the last four
 at most, each capped in length). With Ollama, nothing leaves your machine. Set
 `"send_dir_listing": false` to disable folder listings everywhere, or run
 `nlsh suggest --dry-run -- <request>` (add `--prev-request`/`--prev-command`
-pairs to see a refinement) / `nlsh explain --dry-run -- <command>`
+pairs to see a refinement) / `nlsh fix --dry-run --status <n> -- <command>` /
+`nlsh explain --dry-run -- <command>`
 to inspect the exact payload before sending.
 
 ## How it's built

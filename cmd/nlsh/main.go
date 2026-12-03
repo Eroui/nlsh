@@ -37,6 +37,8 @@ func main() {
 		err = cmdSuggest(os.Args[2:])
 	case "explain", "e":
 		err = cmdExplain(os.Args[2:])
+	case "fix":
+		err = cmdFix(os.Args[2:])
 	case "providers":
 		cmdProviders()
 	case "config":
@@ -61,6 +63,7 @@ func usage() {
 Usage:
   nlsh suggest [--provider P] [--model M] [--format text|json|zsh] [--dry-run]
                [--prev-request R --prev-command C ...] -- <request>
+  nlsh fix --status N [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <failed command>
   nlsh explain [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <command>
   nlsh providers          list built-in providers
   nlsh config             show effective settings
@@ -69,6 +72,7 @@ Usage:
 
 In zsh (after sourcing shell/nlsh.zsh): type "? <request>" or "?? <command>" and press Enter, or press Ctrl+X ? on any typed line.
 While a suggestion is shown, type "? <change>" and press Enter to refine it.
+After a command fails, type "? fix" and press Enter to get a corrected one.
 `)
 }
 
@@ -81,6 +85,7 @@ type runOpts struct {
 	arg      string
 	prevReqs stringList // earlier requests, oldest first (suggest only)
 	prevCmds stringList // commands suggested for prevReqs, same order
+	status   int        // exit status of the failed command (fix only)
 }
 
 // stringList is a flag that can be given more than once.
@@ -109,6 +114,9 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 	fs.StringVar(&o.format, "format", "text", "output: text, json or zsh")
 	fs.DurationVar(&o.timeout, "timeout", 45*time.Second, "request timeout")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "print the exact request payload without calling the provider")
+	if name == "fix" {
+		fs.IntVar(&o.status, "status", 0, "exit status of the failed command (required, non-zero)")
+	}
 	if name == "suggest" {
 		fs.Var(&o.prevReqs, "prev-request", "an earlier request to refine (repeatable, oldest first)")
 		fs.Var(&o.prevCmds, "prev-command", "the command suggested for the matching --prev-request (repeatable)")
@@ -153,7 +161,11 @@ func cmdSuggest(args []string) error {
 		return err
 	}
 
-	switch o.format {
+	return writeSuggestion(s, o.format)
+}
+
+func writeSuggestion(s engine.Suggestion, format string) error {
+	switch format {
 	case "json":
 		return json.NewEncoder(os.Stdout).Encode(s)
 	case "zsh":
@@ -177,6 +189,43 @@ func cmdSuggest(args []string) error {
 		}
 	}
 	return nil
+}
+
+func cmdFix(args []string) error {
+	o, err := parseRunFlags("fix", args)
+	if err != nil {
+		return err
+	}
+	cmd := strings.TrimSpace(o.arg)
+	if cmd == "" {
+		return fmt.Errorf("no previous command to fix")
+	}
+	if o.status == 0 {
+		return fmt.Errorf("the previous command succeeded (exit status 0), nothing to fix")
+	}
+	cfg, err := config.Load(o.provider, o.model)
+	if err != nil {
+		return err
+	}
+	if o.dryRun {
+		if n := utf8.RuneCountInString(cmd); n > engine.MaxExplainCmdLen {
+			return fmt.Errorf("command too long to fix (%d characters, max %d)", n, engine.MaxExplainCmdLen)
+		}
+		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), engine.GatherContext(cfg.SendDirListing))
+		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
+	}
+	p, err := provider.New(cfg.ProviderName, cfg.Settings)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
+	defer cancel()
+
+	s, err := engine.Fix(ctx, p, cmd, o.status, engine.GatherContext(cfg.SendDirListing))
+	if err != nil {
+		return err
+	}
+	return writeSuggestion(s, o.format)
 }
 
 func cmdExplain(args []string) error {

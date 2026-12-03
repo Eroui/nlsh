@@ -1,6 +1,7 @@
 # nlsh zsh integration:
 #   - "? <what you want>" + Enter replaces the line with a suggested command.
 #   - While a suggestion is shown, "? <change>" + Enter refines it in place.
+#   - After a command fails, "? fix" + Enter suggests a corrected command.
 #   - "?? <command>" + Enter (or Ctrl+X ? on any typed line) explains it and
 #     flags its risk.
 # Enter runs it, Esc cancels (restores your original line). Nothing runs on its own.
@@ -22,6 +23,9 @@ typeset -gi _nlsh_active=0
 # can refine the shown suggestion. Only set while a suggestion (not an
 # explanation) is shown.
 typeset -ga _nlsh_hist_reqs _nlsh_hist_cmds
+# The last command line the shell ran and its exit status, for "? fix".
+typeset -g _nlsh_pending_cmd='' _nlsh_last_cmd=''
+typeset -gi _nlsh_last_status=0
 
 _nlsh_reset() {
   _nlsh_active=0
@@ -145,7 +149,14 @@ _nlsh_run_suggest() {
   zle -R
 
   _nlsh_call suggest --format=zsh "${hist[@]}" -- "$query" || return 1
+  _nlsh_show_suggestion "$orig" "$refine" "$query"
+}
 
+# Validate a suggestion in $_nlsh_reply and show it. $1 is the line Esc brings
+# back, $2 is 1 for a refinement, and $3 is the request recorded in the refine
+# history.
+_nlsh_show_suggestion() {
+  local orig=$1 refine=$2 query=$3
   local -a parts
   parts=("${(@0)_nlsh_reply}")
   if (( $#parts != 3 )); then
@@ -178,6 +189,28 @@ _nlsh_run_suggest() {
   _nlsh_kind=suggest
   _nlsh_hist_reqs=("${reqs[@]}" "$query")
   _nlsh_hist_cmds=("${cmds[@]}" "$cmd")
+}
+
+# Ask for a corrected version of the last command, which failed. A refinement
+# afterwards sees the failed command and its exit status as the first request.
+_nlsh_run_fix() {
+  local orig=$1
+  if [[ -z $_nlsh_last_cmd ]]; then
+    zle -M 'nlsh: no previous command to fix'
+    return 1
+  fi
+  if (( _nlsh_last_status == 0 )); then
+    zle -M 'nlsh: the last command succeeded, nothing to fix'
+    return 1
+  fi
+  local shown=${_nlsh_last_cmd//[[:cntrl:]]/ }
+  (( $#shown > 60 )) && shown="${shown[1,59]}…"
+  zle -M "nlsh: fixing \"$shown\" (exit $_nlsh_last_status)..."
+  zle -R
+
+  _nlsh_call fix --format=zsh --status="$_nlsh_last_status" -- "$_nlsh_last_cmd" || return 1
+  _nlsh_show_suggestion "$orig" 0 \
+    "Fix my previous command, which failed (exit status $_nlsh_last_status): $_nlsh_last_cmd"
 }
 
 # Strip leading and trailing whitespace from $1 into $REPLY.
@@ -218,6 +251,8 @@ _nlsh_accept_line() {
     fi
     if (( refine )); then
       _nlsh_run_suggest "$query" "$_nlsh_original" 1
+    elif [[ ${(L)query} == fix ]]; then
+      _nlsh_run_fix "$BUFFER"
     else
       _nlsh_run_suggest "$query" "$BUFFER" 0
     fi
@@ -272,11 +307,26 @@ _nlsh_escape() {
 
 _nlsh_line_init() { _nlsh_reset }
 
+# Remember each command line the shell runs and its exit status, for "? fix".
+# Lines nlsh handles itself ("? ...", "?? ...") never run, so they are skipped.
+_nlsh_preexec() { _nlsh_pending_cmd=$1 }
+_nlsh_precmd() {
+  local st=$?
+  [[ -n $_nlsh_pending_cmd ]] || return 0
+  _nlsh_last_cmd=$_nlsh_pending_cmd
+  _nlsh_last_status=$st
+  _nlsh_pending_cmd=''
+}
+
 zle -N accept-line _nlsh_accept_line
 zle -N _nlsh_explain
 zle -N _nlsh_escape
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-init _nlsh_line_init
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec _nlsh_preexec
+# First in line, so $? is still the command's status and not another hook's.
+precmd_functions=(_nlsh_precmd ${precmd_functions:#_nlsh_precmd})
 
 # Bare Esc. zsh waits $KEYTIMEOUT (default 0.4s) to tell it apart from
 # Esc-prefixed keys like arrows or Alt+b, so those keep working.
