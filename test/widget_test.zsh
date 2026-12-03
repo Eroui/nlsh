@@ -54,7 +54,8 @@ export NLSH_BIN=$root/bin/nlsh NLSH_REAL_BIN=$root/bin/nlsh TERM=xterm-256color
 fails=0
 
 zpty sh zsh -f -i
-zpty -w sh "PS1='READY> '; source $root/shell/nlsh.zsh; cd $root"
+# bindkey -e: emacs keys even when EDITOR/VISUAL name vi or vim.
+zpty -w sh "PS1='READY> '; bindkey -e; source $root/shell/nlsh.zsh; cd $root"
 
 run_sync() {
   zpty -w sh "$1; print -r -- SYNC_\$((10+1))"
@@ -296,6 +297,24 @@ expect "refine: explanation shown" '[safe] Explains the command.'
 zpty -n -w sh $'\x15? print a marker\r'
 expect "refine: ? after ?? is a fresh suggestion" 'NLSH_$((40+2))'
 expect_not "refine: no refinement after ??" 'REFINED_' 1.0
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
+# 19f. "? fix" after a failed command suggests a corrected one.
+zpty -n -w sh $'\x15? fix\r'
+expect "fix: nothing to fix while the last command succeeded" 'nothing to fix'
+zpty -n -w sh $'\x15nlsh_no_such_cmd --flag\r'
+expect "fix: failing command ran" 'command not found'
+zpty -n -w sh $'? fix\r'
+expect "fix: corrected command shown" 'FIXED_$((40+2))'
+zpty -n -w sh $'\x15? and refine it\r'
+expect "fix: refining keeps the failed command" 'FIX_REFINED_$((40+2))'
+zpty -n -w sh $'\r'
+expect "fix: Enter runs the corrected command" 'FIX_REFINED_42'
+zpty -n -w sh $'? FIX\r'
+expect "fix: nothing to fix after success" 'nothing to fix'
+zpty -n -w sh $'\x15? fix the printer\r'
+expect "fix: longer request is a normal suggestion" 'NLSH_$((40+2))'
 zpty -n -w sh $'\e'; sleep 0.8
 zpty -n -w sh $'\x15\r'
 

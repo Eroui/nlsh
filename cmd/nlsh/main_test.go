@@ -117,3 +117,22 @@ func TestParseRunFlagsRefineHistory(t *testing.T) {
 		t.Error("explain accepted --prev-request")
 	}
 }
+
+func TestParseRunFlagsFixStatus(t *testing.T) {
+	o, err := parseRunFlags("fix", []string{"--status", "127", "--", "gti", "status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.status != 127 || o.arg != "gti status" {
+		t.Errorf("status = %d, arg = %q", o.status, o.arg)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--status", "1", "--", "x"}); err == nil {
+		t.Error("suggest accepted --status")
+	}
+	if err := cmdFix([]string{"--status", "0", "--", "ls"}); err == nil || !strings.Contains(err.Error(), "nothing to fix") {
+		t.Errorf("exit status 0: got %v", err)
+	}
+	if err := cmdFix([]string{"--status", "1"}); err == nil || !strings.Contains(err.Error(), "no previous command") {
+		t.Errorf("missing command: got %v", err)
+	}
+}

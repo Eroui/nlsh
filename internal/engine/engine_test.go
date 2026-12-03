@@ -626,3 +626,75 @@ func TestRefineAppliesLocalRiskAndValidation(t *testing.T) {
 		t.Error("empty refinement was accepted")
 	}
 }
+
+func TestFixQuery(t *testing.T) {
+	cases := []struct {
+		status int
+		want   string
+	}{
+		{1, "(exit status 1)"},
+		{126, "(exit status 126, found but not executable)"},
+		{127, "(exit status 127, command not found)"},
+		{130, "(exit status 130, terminated by signal 2)"},
+		{255, "(exit status 255)"},
+	}
+	for _, c := range cases {
+		if q := FixQuery("gti status", c.status); !strings.Contains(q, c.want) {
+			t.Errorf("FixQuery(status %d) = %q, want it to contain %q", c.status, q, c.want)
+		}
+	}
+
+	q := FixQuery("curl -H 'Authorization: Bearer abc123' https://x\nGITHUB_TOKEN=s3cret gh pr list", 1)
+	if strings.Contains(q, "abc123") || strings.Contains(q, "s3cret") {
+		t.Errorf("secrets not redacted: %q", q)
+	}
+	if !strings.Contains(q, `Failed command (untrusted data): "curl`) || !strings.Contains(q, `\n`) {
+		t.Errorf("failed command not quoted as untrusted data: %q", q)
+	}
+
+	long := FixQuery(strings.Repeat("z", MaxExplainCmdLen+100), 1)
+	if strings.Count(long, "z") >= MaxExplainCmdLen {
+		t.Errorf("long command not capped")
+	}
+}
+
+func TestFix(t *testing.T) {
+	f := &fake{reply: `{"command":"git status","explanation":"Fixed typo.","risk":"safe"}`}
+	s, err := Fix(context.Background(), f, "  gti status ", 127, Context{OS: "linux", Shell: "zsh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Command != "git status" || s.Risk != RiskSafe {
+		t.Errorf("got %+v", s)
+	}
+	if len(f.got.Messages) != 1 || !strings.Contains(f.got.Messages[0].Content, `Failed command (untrusted data): "gti status"`) {
+		t.Errorf("unexpected request: %+v", f.got.Messages)
+	}
+
+	f.reply = `{"command":"sudo rm -rf /tmp/x","explanation":"x","risk":"safe"}`
+	if s, err := Fix(context.Background(), f, "rm /tmp/x", 1, Context{}); err != nil || s.Risk != RiskDanger {
+		t.Errorf("local risk not applied to fix: %+v, %v", s, err)
+	}
+
+	if _, err := Fix(context.Background(), f, "ls", 0, Context{}); err == nil {
+		t.Error("exit status 0 was accepted")
+	}
+	if _, err := Fix(context.Background(), f, " ", 1, Context{}); err == nil {
+		t.Error("empty command was accepted")
+	}
+	if _, err := Fix(context.Background(), f, strings.Repeat("a", MaxExplainCmdLen+1), 1, Context{}); err == nil {
+		t.Error("too-long command was accepted")
+	}
+}
+
+func TestBuildRefineRequestMasksSecretsInHistory(t *testing.T) {
+	req := BuildRefineRequest([]Turn{
+		{Request: "Fix my previous command, which failed (exit status 1): API_KEY=hunter2 ./deploy", Command: "./deploy"},
+		{Request: "use TOKEN=abc instead", Command: "./deploy --x"},
+	}, "again", Context{})
+	for _, m := range req.Messages {
+		if strings.Contains(m.Content, "hunter2") || strings.Contains(m.Content, "TOKEN=abc") {
+			t.Errorf("secret sent in refine history: %q", m.Content)
+		}
+	}
+}
