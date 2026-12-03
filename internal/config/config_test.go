@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,5 +168,38 @@ func TestSendToolList(t *testing.T) {
 	}
 	if cfg.SendToolList {
 		t.Error(`"send_tool_list": false was ignored`)
+	}
+}
+
+func TestLearnDefaults(t *testing.T) {
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_PROVIDER", "")
+	t.Setenv("NLSH_MODEL", "")
+	t.Setenv("NLSH_BASE_URL", "")
+	t.Setenv("NLSH_API_KEY", "")
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+
+	local, _ := Load("ollama", "")
+	cloud, _ := Load("groq", "")
+	if !local.LearnLog || !local.LearnExamples {
+		t.Errorf("ollama: log %v examples %v, want both on", local.LearnLog, local.LearnExamples)
+	}
+	if !cloud.LearnLog || cloud.LearnExamples {
+		t.Errorf("groq: log %v examples %v, want log on, examples off", cloud.LearnLog, cloud.LearnExamples)
+	}
+
+	for _, v := range []bool{true, false} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(fmt.Sprintf(`{"learn": %v}`, v)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("NLSH_CONFIG", p)
+		cfg, err := Load("groq", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.LearnLog != v || cfg.LearnExamples != v {
+			t.Errorf(`"learn": %v gave log %v examples %v`, v, cfg.LearnLog, cfg.LearnExamples)
+		}
 	}
 }

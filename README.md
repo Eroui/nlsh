@@ -38,6 +38,11 @@ Terminal.app, inside tmux, over SSH. There's no new app to learn.
   `bat`, ...), so it can use them and avoid the ones you don't. If a
   suggestion still starts with something your shell can't run, you get a
   warning under it.
+- nlsh learns your habits. Each suggestion you run (after any edits) is kept
+  in a local log, and a few past ones that match a new request are shown to
+  the model as examples, so if you always pick `fd` over `find`, it learns
+  that. Dangerous commands and `? fix` results are never kept. See what's
+  stored with `nlsh history`, and delete it with `nlsh history clear`.
 - **Nothing runs without your Enter.** Keys typed while nlsh is thinking are
   discarded, so an impatient extra Enter can't run a command you haven't seen.
 - Risky commands (`rm -rf`, `sudo`, force-push, `curl | sh`, ...) are flagged
@@ -116,6 +121,7 @@ Settings live in `~/.config/nlsh/config.json`. Every field is optional.
 | `model` | Override the provider's default model. |
 | `send_dir_listing` | Send the names of up to 60 visible entries in the current folder so the model can refer to your files; defaults to `true` for local providers (`localhost`/loopback) and `false` for cloud providers. Hidden (dot) entries are never sent and long names are shortened. |
 | `send_tool_list` | Send which of a fixed list of common tools (`fd`, `rg`, `jq`, `yq`, `gh`, `bat`, `eza`, `fzf`, `tree`, `git`, `docker`, `kubectl`, `python3`, `node`, `curl`, `wget`, `gsed`, `gawk`, `brew`) are installed; defaults to `true`. Only those names are sent, never paths or other programs. |
+| `learn` | Learn from suggestions you run. Unset (default): keep the local log, and send a few relevant past ones as examples only to local providers (`localhost`/loopback). `true`: also send examples to cloud providers. `false`: keep no log and send no examples. |
 | `providers` | Override a built-in provider, or add your own (below). |
 
 **Add any OpenAI-compatible endpoint** (LM Studio, a self-hosted server, etc.):
@@ -149,6 +155,7 @@ add `"key_env": "MY_KEY_VAR"` and `"need_key": true`, or store the key with
 | `NLSH_API_KEY_PROVIDER` | provider name that `NLSH_API_KEY` is scoped to (defaults to `NLSH_PROVIDER`) |
 | `NLSH_CONFIG` | path to a different config file |
 | `NLSH_BIN` | path to the `nlsh` binary used by the zsh script |
+| `NLSH_HISTORY_FILE` | path to the log of accepted suggestions (default `$XDG_STATE_HOME/nlsh/history.jsonl`, i.e. `~/.local/state/nlsh/history.jsonl`) |
 | `NLSH_EXPLAIN_KEY` | key binding for explaining the current buffer (default `^X?`; set empty to disable) |
 
 Check what's in effect with `nlsh config`. Keys are looked up in this
@@ -175,6 +182,8 @@ nlsh suggest --dry-run -- show disk usage         # show exact payload without c
 nlsh suggest --prev-request "list files" --prev-command "ls" -- only .go files   # refine an earlier suggestion
 nlsh fix --status 127 -- gti status              # suggest a fix for a command that failed
 nlsh explain -- find . -name '*.log' -delete      # explain a command and print its risk tag
+nlsh history                                      # show the local log of accepted suggestions
+nlsh history clear                                # delete it
 nlsh explain --format=json -- rm -rf ./build
 nlsh explain --dry-run -- rm -rf ./build
 ```
@@ -184,7 +193,9 @@ nlsh explain --dry-run -- rm -rf ./build
 Each request sends only: your request text, the current folder path (with your
 home directory replaced by `~`), your OS and your shell, which tools from a
 fixed list of common ones are installed (turn off with
-`"send_tool_list": false`), plus — when enabled —
+`"send_tool_list": false`), up to three past requests and the commands you
+ran for them when learning sends examples (local providers only by default),
+plus — when enabled —
 the names (not contents) of up to 60 visible entries in the folder (hidden dot
 entries are never sent, and long names are shortened). Folder listings default
 to on only for local providers (`localhost`/loopback) and off for cloud
@@ -198,7 +209,9 @@ provider. `? fix` sends the last command line you ran and its exit status
 (never its output), with the same secret redaction and 2,000-character limit,
 plus the folder listing when that is enabled. Refining a suggestion with `? <change>` resends your earlier requests
 in that chain and the commands suggested for them (the first and the last four
-at most, each capped in length). With Ollama, nothing leaves your machine. Set
+at most, each capped in length). With Ollama, nothing leaves your machine. The log of accepted suggestions is a local file only
+you can read (mode `600`), with the same secret redaction; `"learn": false`
+turns it off. Set
 `"send_dir_listing": false` to disable folder listings everywhere, or run
 `nlsh suggest --dry-run -- <request>` (add `--prev-request`/`--prev-command`
 pairs to see a refinement) / `nlsh fix --dry-run --status <n> -- <command>` /
@@ -212,6 +225,7 @@ cmd/nlsh            CLI that every frontend calls (`suggest`, `explain`, ...)
 internal/engine     request + context -> suggestion or explanation, plus the local risk check
 internal/provider   Provider interface; Anthropic and OpenAI-compatible backends
 internal/config     config file, env vars, macOS Keychain
+internal/history    local log of accepted suggestions, and picking relevant examples
 shell/nlsh.zsh      zsh frontend ("?" suggest, "??" explain, and Ctrl+X ? binding)
 ```
 

@@ -30,6 +30,7 @@ type File struct {
 	Model          string                      `json:"model,omitempty"`
 	SendDirListing *bool                       `json:"send_dir_listing,omitempty"`
 	SendToolList   *bool                       `json:"send_tool_list,omitempty"`
+	Learn          *bool                       `json:"learn,omitempty"`
 	Providers      map[string]ProviderOverride `json:"providers,omitempty"`
 }
 
@@ -39,7 +40,11 @@ type Resolved struct {
 	Settings       provider.Settings
 	SendDirListing bool
 	SendToolList   bool
-	Path           string
+	// LearnLog records accepted suggestions in the local history file.
+	LearnLog bool
+	// LearnExamples sends a few relevant past ones to the model as examples.
+	LearnExamples bool
+	Path          string
 }
 
 // KeychainService is the Keychain service name keys are stored under.
@@ -100,7 +105,13 @@ func Load(providerFlag, modelFlag string) (Resolved, error) {
 	if f.SendToolList != nil {
 		tools = *f.SendToolList
 	}
-	return Resolved{ProviderName: name, Settings: s, SendDirListing: listing, SendToolList: tools, Path: path}, nil
+	// Unset: always log locally, but only send examples to local providers.
+	learnLog, learnExamples := true, provider.IsLocalURL(s.BaseURL)
+	if f.Learn != nil {
+		learnLog, learnExamples = *f.Learn, *f.Learn
+	}
+	return Resolved{ProviderName: name, Settings: s, SendDirListing: listing, SendToolList: tools,
+		LearnLog: learnLog, LearnExamples: learnExamples, Path: path}, nil
 }
 
 // lookupKey checks NLSH_API_KEY (when scoped to name via NLSH_API_KEY_PROVIDER

@@ -26,12 +26,15 @@ typeset -ga _nlsh_hist_reqs _nlsh_hist_cmds
 # The last command line the shell ran and its exit status, for "? fix".
 typeset -g _nlsh_pending_cmd='' _nlsh_last_cmd=''
 typeset -gi _nlsh_last_status=0
+# 1 while the suggestion on screen came from "? fix" (those aren't learned).
+typeset -gi _nlsh_is_fix=0
 
 _nlsh_reset() {
   _nlsh_active=0
   _nlsh_original=''
   _nlsh_risk=''
   _nlsh_kind=''
+  _nlsh_is_fix=0
   _nlsh_hist_reqs=()
   _nlsh_hist_cmds=()
   region_highlight=("${(@)region_highlight:#*nlsh*}")
@@ -76,14 +79,25 @@ _nlsh_call() {
 _nlsh_first_word() {
   setopt localoptions extendedglob
   REPLY=''
-  local w
+  local w wrapper='' skip=0
   local -a words=(${(z)1})
   for w in $words; do
+    if (( skip )); then skip=0; continue; fi
+    # Subshells, groups and negation: the command follows.
+    [[ $w == ('('|'{'|'!') ]] && continue
+    # Wrapper flags that take a separate argument, e.g. nice -n 10, env -u VAR.
+    if [[ $wrapper == nice && $w == -n ]] || [[ $wrapper == env && $w == -(u|C|S) ]]; then
+      skip=1
+      continue
+    fi
     [[ $w == [[:alpha:]_][[:alnum:]_]#=* ]] && continue
     # sudo and doas run with their own PATH and take flags with arguments,
     # so what follows them isn't checked.
     [[ $w == (sudo|doas) ]] && return
-    [[ $w == (env|nohup|time|command|builtin|exec|noglob|nice) ]] && continue
+    if [[ $w == (env|nohup|time|command|builtin|exec|noglob|nice) ]]; then
+      wrapper=$w
+      continue
+    fi
     [[ $w == -* ]] && continue   # flags of those wrappers, e.g. env -i
     REPLY=${(Q)w}
     return
@@ -224,6 +238,7 @@ _nlsh_show_suggestion() {
   local REPLY
   _nlsh_check_installed "$cmd"
   _nlsh_present "$orig" "$cmd" "$explain" "$risk" 1 "$REPLY"
+  (( refine )) || _nlsh_is_fix=0
   _nlsh_kind=suggest
   _nlsh_hist_reqs=("${reqs[@]}" "$query")
   _nlsh_hist_cmds=("${cmds[@]}" "$cmd")
@@ -247,8 +262,22 @@ _nlsh_run_fix() {
   zle -R
 
   _nlsh_call fix --format=zsh --status="$_nlsh_last_status" -- "$_nlsh_last_cmd" || return 1
-  _nlsh_show_suggestion "$orig" 0 \
-    "Fix my previous command, which failed (exit status $_nlsh_last_status): $_nlsh_last_cmd"
+  local reply=$_nlsh_reply
+  # The exact fix request (failed command quoted as untrusted data, secrets
+  # redacted), so a later refinement sends the same framing.
+  local fixreq
+  fixreq=$(NLSH_SHELL=zsh command $NLSH_BIN fix --print-request --status="$_nlsh_last_status" -- "$_nlsh_last_cmd" 2>/dev/null) ||
+    fixreq="Fix my previous command, which failed (exit status $_nlsh_last_status): $_nlsh_last_cmd"
+  _nlsh_reply=$reply
+  _nlsh_show_suggestion "$orig" 0 "$fixreq" || return 1
+  _nlsh_is_fix=1
+}
+
+# Record an accepted suggestion ($2) for the request chain ($1) in the local
+# history, in the background so Enter isn't slowed down. nlsh itself skips
+# dangerous commands and honours "learn": false.
+_nlsh_learn() {
+  NLSH_SHELL=zsh command $NLSH_BIN learn --request "$1" -- "$2" >/dev/null 2>&1 &!
 }
 
 # Strip leading and trailing whitespace from $1 into $REPLY.
@@ -308,6 +337,11 @@ _nlsh_accept_line() {
       zle -M 'nlsh: not run. Enter to try again, Esc to get your request back.'
       return
     fi
+  fi
+
+  # Running a suggestion (possibly edited) teaches nlsh the user's habits.
+  if (( _nlsh_active && ! _nlsh_is_fix && $#_nlsh_hist_reqs )) && [[ $_nlsh_kind == suggest ]]; then
+    _nlsh_learn "${(j:; :)_nlsh_hist_reqs}" "$BUFFER"
   fi
 
   _nlsh_reset
