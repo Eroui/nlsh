@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"nlsh/internal/provider"
+	"github.com/Eroui/nlsh/internal/provider"
 )
 
 type fake struct {

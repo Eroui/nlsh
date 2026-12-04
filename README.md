@@ -100,7 +100,51 @@ Each suggestion you run (after any edits you make) is logged locally. For future
 
 ## Quick Start
 
-> **Requirements:** macOS or Linux, `zsh`, and [Go](https://go.dev/dl/) 1.24+.
+> **Requirements:** macOS or Linux and `zsh`. ([Go](https://go.dev/dl/) 1.24+ is needed only if installing via `go install` or building from source.)
+
+### Homebrew (macOS & Linux)
+
+```bash
+brew install Eroui/tap/nlsh
+echo 'eval "$(nlsh init zsh)"' >> ~/.zshrc
+```
+
+### Go install (macOS & Linux)
+
+```bash
+go install github.com/Eroui/nlsh/cmd/nlsh@latest
+echo 'eval "$(nlsh init zsh)"' >> ~/.zshrc
+```
+
+*(Make sure `$(go env GOPATH)/bin` is on your `PATH`.)*
+
+Open a new terminal tab (or run `source ~/.zshrc`).
+
+<details>
+<summary><strong>Linux <code>.deb</code> / <code>.rpm</code> &amp; prebuilt tarballs (GitHub Releases)</strong></summary>
+<br/>
+
+Download the archive or package for your OS/architecture (`darwin` or `linux`, `amd64` or `arm64`) from [GitHub Releases](https://github.com/Eroui/nlsh/releases):
+
+```bash
+# Debian / Ubuntu
+sudo apt install ./nlsh_*_linux_amd64.deb
+
+# Fedora / RHEL
+sudo dnf install ./nlsh_*_linux_amd64.rpm
+```
+
+Then enable the `zsh` integration:
+
+```bash
+echo 'eval "$(nlsh init zsh)"' >> ~/.zshrc
+```
+
+</details>
+
+<details>
+<summary><strong>Build from source</strong></summary>
+<br/>
 
 ```bash
 git clone git@github.com:Eroui/nlsh.git ~/nlsh
@@ -109,13 +153,13 @@ go build -o bin/nlsh ./cmd/nlsh
 echo 'source ~/nlsh/shell/nlsh.zsh' >> ~/.zshrc
 ```
 
-Open a new terminal tab (or run `source ~/.zshrc`).
-
 The zsh script finds `bin/nlsh` next to itself. To put the CLI on your `PATH` as well:
 
 ```bash
 ln -s ~/nlsh/bin/nlsh /opt/homebrew/bin/nlsh   # or any folder on your PATH
 ```
+
+</details>
 
 > [!TIP]
 > **Snappier Esc:** `zsh` waits `KEYTIMEOUT` (0.4 s by default) after `Esc` so arrow keys and `Alt` shortcuts keep working. Add `KEYTIMEOUT=10` to `~/.zshrc` to cut that delay to 0.1 s.
@@ -249,6 +293,8 @@ nlsh fix --status 127 -- gti status                                             
 nlsh explain -- find . -name '*.log' -delete                                     # explain a command and print its risk tag
 nlsh history                                                                     # show the local log of accepted suggestions
 nlsh history clear                                                               # delete it
+nlsh init zsh                                                                    # print zsh integration for eval "$(nlsh init zsh)"
+nlsh version                                                                     # print the installed version
 nlsh explain --format=json -- rm -rf ./build
 nlsh explain --dry-run -- rm -rf ./build
 ```
@@ -309,12 +355,12 @@ flowchart LR
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/nlsh` | CLI entrypoint (`suggest`, `fix`, `explain`, `history`, `providers`, `config`, `key`) |
+| `cmd/nlsh` | CLI entrypoint (`suggest`, `fix`, `explain`, `history`, `init`, `providers`, `config`, `key`, `version`) |
 | `internal/engine` | Request & context building, response parsing, secret redaction, local risk guard |
 | `internal/provider` | `Provider` interface (`Anthropic` and OpenAI-compatible backends + built-in presets) |
 | `internal/config` | Config loading (`config.json`), `NLSH_*` env overrides, macOS Keychain lookup |
 | `internal/history` | Local JSONL store of accepted suggestions (`0600`) and relevance matching |
-| `shell/nlsh.zsh` | Interactive `zsh` frontend (`?`, `? <change>`, `? fix`, `??`, `Ctrl+X ?`) |
+| `shell/` | Embedded interactive `zsh` frontend (`nlsh.zsh` + `embed.go`: `?`, `? <change>`, `? fix`, `??`, `Ctrl+X ?`) |
 
 The engine doesn't know anything about `zsh` or terminals, so another frontend (a tmux popup, a standalone app) only needs to call `nlsh suggest --format=json`. Adding a new model backend means implementing one method, `Complete(ctx, Request) (string, error)`, in `internal/provider`.
 
@@ -331,8 +377,8 @@ CI runs on every pull request and push to `main` across Linux and macOS: `go bui
 <summary><strong>Uninstall</strong></summary>
 <br/>
 
-1. Remove the `source .../nlsh.zsh` line from `~/.zshrc`.
-2. Delete `~/nlsh`, `~/.config/nlsh`, and optionally `~/.local/state/nlsh`.
+1. Remove `eval "$(nlsh init zsh)"` (or `source .../nlsh.zsh`) from `~/.zshrc`.
+2. Uninstall via `brew uninstall nlsh`, delete `~/nlsh`, or remove the binary, along with `~/.config/nlsh` and optionally `~/.local/state/nlsh`.
 3. Run `nlsh key delete <provider>` for any stored Keychain keys before deleting the binary.
 
 </details>

@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"nlsh/internal/config"
-	"nlsh/internal/engine"
+	"github.com/Eroui/nlsh/internal/config"
+	"github.com/Eroui/nlsh/internal/engine"
 )
 
 func TestWriteDryRun(t *testing.T) {
@@ -210,5 +211,51 @@ func TestFixPrintRequestAndBlankHistory(t *testing.T) {
 	o, err = parseRunFlags("fix", []string{"--print-request", "--status", "127", "--", "gti", "status"})
 	if err != nil || !o.printRequest {
 		t.Fatalf("print-request not parsed: %+v %v", o, err)
+	}
+}
+
+func TestWriteInitZsh(t *testing.T) {
+	var buf bytes.Buffer
+	if err := writeInit(&buf, []string{"zsh"}); err != nil {
+		t.Fatal(err)
+	}
+	script := buf.String()
+	if !strings.Contains(script, `: "${NLSH_BIN:=nlsh}"`) {
+		t.Error("init output missing NLSH_BIN default")
+	}
+	if !strings.Contains(script, "_nlsh_accept_line()") {
+		t.Error("init output missing zsh widget function")
+	}
+
+	for _, bad := range [][]string{nil, {"bash"}, {"zsh", "extra"}} {
+		var tmp bytes.Buffer
+		if err := writeInit(&tmp, bad); err == nil {
+			t.Errorf("writeInit(%v) succeeded, want error", bad)
+		}
+	}
+
+	if zsh, err := exec.LookPath("zsh"); err == nil {
+		cmd := exec.Command(zsh, "-n")
+		cmd.Stdin = strings.NewReader(script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("zsh -n failed on init output: %v\n%s", err, out)
+		}
+	}
+}
+
+func TestVersionString(t *testing.T) {
+	origV, origC, origD := version, commit, date
+	defer func() {
+		version, commit, date = origV, origC, origD
+	}()
+
+	version, commit, date = "dev", "none", "unknown"
+	if got := versionString(); !strings.HasPrefix(got, "nlsh ") {
+		t.Errorf("versionString() = %q, want nlsh prefix", got)
+	}
+
+	version, commit, date = "0.1.0", "abc1234", "2026-12-04T21:00:00Z"
+	if got, want := versionString(), "nlsh 0.1.0 (abc1234, 2026-12-04T21:00:00Z)"; got != want {
+		t.Errorf("versionString() = %q, want %q", got, want)
 	}
 }
