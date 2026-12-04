@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" width="880" height="220" role="img" aria-label="nlsh — Plain English in. Shell commands out. Right in your zsh.">
+  <defs>
+    <radialGradient id="glow" cx="12%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0D1117" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="keycap" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="keycapStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.45"/>
+    </linearGradient>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#30363D" fill-opacity="0.55"/>
+    </pattern>
+    <style>
+      .mono { font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      @keyframes blink {
+        0%, 49% { opacity: 1; }
+        50%, 100% { opacity: 0.12; }
+      }
+      .cursor { animation: blink 1.15s infinite; }
+      @media (prefers-reduced-motion: reduce) {
+        .cursor { animation: none; opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="218" rx="16" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+  <rect x="2" y="2" width="876" height="216" rx="15" fill="url(#dots)"/>
+  <rect x="2" y="2" width="876" height="216" rx="15" fill="url(#glow)"/>
+
+  <!-- Keycap terminal icon -->
+  <rect x="56" y="45" width="96" height="96" rx="22" fill="#070A0F"/>
+  <rect x="56" y="40" width="96" height="96" rx="22" fill="url(#keycap)" stroke="url(#keycapStroke)" stroke-width="1.75"/>
+  <text x="80" y="105" class="mono" font-size="48" font-weight="700" fill="#38BDF8">?</text>
+  <rect x="114" y="99" width="16" height="5" rx="2.5" fill="#7DD3FC" class="cursor"/>
+
+  <!-- Wordmark + badge + tagline -->
+  <text x="178" y="86" class="mono" font-size="46" font-weight="800" letter-spacing="-1.5" fill="#F0F6FC">nlsh</text>
+  <rect x="304" y="59" width="168" height="24" rx="12" fill="#161B22" stroke="#30363D"/>
+  <text x="388" y="75" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#7DD3FC">zsh · Go · local-first</text>
+
+  <text x="178" y="122" class="sans" font-size="17" font-weight="400" fill="#8B949E">Plain English in. Shell commands out. Right in your zsh.</text>
+
+  <!-- Feature pills -->
+  <g class="mono" font-size="12" font-weight="500" fill="#C9D1D9">
+    <rect x="56" y="160" width="116" height="28" rx="14" fill="#161B22" stroke="#30363D"/>
+    <circle cx="72" cy="174" r="3.5" fill="#38BDF8"/>
+    <text x="82" y="178">? suggest</text>
+
+    <rect x="184" y="160" width="110" height="28" rx="14" fill="#161B22" stroke="#30363D"/>
+    <circle cx="200" cy="174" r="3.5" fill="#A78BFA"/>
+    <text x="210" y="178">? refine</text>
+
+    <rect x="306" y="160" width="96" height="28" rx="14" fill="#161B22" stroke="#30363D"/>
+    <circle cx="322" cy="174" r="3.5" fill="#3FB950"/>
+    <text x="332" y="178">? fix</text>
+
+    <rect x="414" y="160" width="124" height="28" rx="14" fill="#161B22" stroke="#30363D"/>
+    <circle cx="430" cy="174" r="3.5" fill="#FBBF24"/>
+    <text x="440" y="178">?? explain</text>
+
+    <rect x="550" y="160" width="134" height="28" rx="14" fill="#161B22" stroke="#30363D"/>
+    <circle cx="566" cy="174" r="3.5" fill="#F87171"/>
+    <text x="576" y="178">risk guard</text>
+
+    <rect x="696" y="160" width="128" height="28" rx="14" fill="#161B22" stroke="#30363D"/>
+    <circle cx="712" cy="174" r="3.5" fill="#2DD4BF"/>
+    <text x="722" y="178">habit log</text>
+  </g>
+</svg>
