@@ -13,6 +13,7 @@
 ![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20(stdlib%20only)-2ea44f?style=flat-square)
 ![Shell zsh](https://img.shields.io/badge/zsh-macOS%20%26%20Linux-161B22?style=flat-square&logo=gnu-bash&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-38BDF8?style=flat-square)](LICENSE)
 
 <p>
   <strong>Describe what you want in plain English. Get the shell command. Press Enter to run it.</strong>
