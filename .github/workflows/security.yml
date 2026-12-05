@@ -27,5 +27,6 @@ jobs:
 
       - uses: golang/govulncheck-action@v1
         with:
-          # Uses Go stable (same toolchain used for release builds).
+          go-version-input: ""
+          go-version-file: go.mod
           go-package: ./...

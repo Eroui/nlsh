@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/Eroui/nlsh/actions/workflows/ci.yml/badge.svg)](https://github.com/Eroui/nlsh/actions/workflows/ci.yml)
 [![Security](https://github.com/Eroui/nlsh/actions/workflows/security.yml/badge.svg)](https://github.com/Eroui/nlsh/actions/workflows/security.yml)
-![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white)
+![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20(stdlib%20only)-2ea44f?style=flat-square)
 ![Shell zsh](https://img.shields.io/badge/zsh-macOS%20%26%20Linux-161B22?style=flat-square&logo=gnu-bash&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-38BDF8?style=flat-square)](LICENSE)
@@ -100,7 +100,7 @@ Each suggestion you run (after any edits you make) is logged locally. For future
 
 ## Quick Start
 
-> **Requirements:** macOS or Linux and `zsh`. ([Go](https://go.dev/dl/) 1.24+ is needed only if installing via `go install` or building from source.)
+> **Requirements:** macOS or Linux and `zsh`. ([Go](https://go.dev/dl/) 1.27+ is needed only if installing via `go install` or building from source.)
 
 ### Homebrew (macOS & Linux)
 
