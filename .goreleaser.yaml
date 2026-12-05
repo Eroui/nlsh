@@ -35,7 +35,7 @@ nfpms:
   - id: nlsh
     package_name: nlsh
     homepage: https://github.com/Eroui/nlsh
-    maintainer: Eroui
+    maintainer: Eroui <12142236+Eroui@users.noreply.github.com>
     description: Plain-English to shell commands, right in your zsh prompt.
     license: MIT
     formats:
@@ -56,6 +56,12 @@ homebrew_casks:
     description: Plain-English to shell commands, right in your zsh prompt.
     license: MIT
     skip_upload: auto
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/nlsh"]
+          end
     caveats: |
       To enable the zsh "?" widget, add this line to ~/.zshrc:
         eval "$(nlsh init zsh)"
@@ -72,6 +78,7 @@ changelog:
   sort: asc
   filters:
     exclude:
+      - "^Merge"
       - "^docs:"
       - "^test:"
       - "^chore:"
