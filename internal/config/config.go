@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"nlsh/internal/provider"
+	"github.com/Eroui/nlsh/internal/provider"
 )
 
 // ProviderOverride lets the config file tweak a preset or define a new

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"nlsh/internal/provider"
+	"github.com/Eroui/nlsh/internal/provider"
 )
 
 func TestSendDirListingDefaults(t *testing.T) {
