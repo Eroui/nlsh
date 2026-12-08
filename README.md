@@ -94,7 +94,7 @@ Each suggestion you run (after any edits you make) is logged locally. For future
 - Shares installed common tool names (`fd`, `rg`, `jq`, `gh`, `bat`, ...) and warns under the suggestion if a command isn't runnable in your shell.
 - Learns accepted suggestions in a local file (`nlsh history` / `nlsh history clear`).
 - **Nothing runs without your Enter.** Keys typed while `nlsh` is thinking are discarded, so an impatient extra Enter can't run a command you haven't seen.
-- Risky commands (`rm -rf`, `sudo`, force-push, `curl | sh`, ...) are flagged by a built-in check even if the model calls them safe.
+- Risky commands (`rm -rf`, `sudo`, force-push, `curl | sh`, ...) are flagged by a built-in check even if the model calls them safe, and only commands made of known read-only programs (`ls`, `cat`, `grep`, `git status`, ...) can be tagged `safe`.
 - Commands you run go into your normal shell history.
 - Works with **any model**: a free local model through Ollama (default), Claude, OpenAI, or any OpenAI-compatible API such as Groq, OpenRouter, Gemini, or LM Studio.
 
@@ -304,7 +304,7 @@ nlsh explain --dry-run -- rm -rf ./build
 ## Safety & Privacy
 
 > [!IMPORTANT]
-> **Nothing executes without explicit confirmation.** Type-ahead keys entered while waiting on a model are discarded (`_nlsh_drain_typeahead`), and the built-in `LocalRisk` check can never downgrade a risk rating.
+> **Nothing executes without explicit confirmation.** Type-ahead keys entered while waiting on a model are discarded (`_nlsh_drain_typeahead`), and the built-in `LocalRisk` check can never downgrade a risk rating. `LocalRisk` flags known risky patterns, and tags a command `safe` only when every program in it is a known read-only one (`ls`, `cat`, `grep`, `find` without `-delete`/`-exec`, `git status`/`log`/`diff`, ...). Anything else, such as `sed -i`, `bash ./install.sh`, `npx` or `make`, is at least `caution`, whatever the model says.
 
 | Risk tag | Prompt styling | Confirmation needed |
 | --- | --- | --- |
@@ -324,11 +324,11 @@ Each request sends only:
 
 Additional safeguards:
 - `?? <command>` and `Ctrl+X ?` do **not** send folder listings, though they send the command text itself to the active provider.
-- Common secret patterns (`Bearer` tokens, `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=` values, and `mysql -p...`) are redacted before sending, and commands longer than 2,000 characters are refused — though you should still avoid explaining lines containing secrets with a cloud provider.
+- Common secret patterns are redacted before sending: `Authorization:` headers of any scheme, `X-...-Key`/`...-Token` and `Cookie` headers, `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_PAT=` values, `user:password@` in URLs, `curl -u user:pass`, `--password`/`--token`/`--api-key` values, and `-p` passwords for `mysql`, `docker login` and `sshpass`. This applies to your request text and refinements too. Commands longer than 2,000 characters are refused, and commands longer than 2,000 characters are refused — though you should still avoid explaining lines containing secrets with a cloud provider.
 - `? fix` sends only the last command line you ran and its exit status (**never its output**), with the same secret redaction and 2,000-character limit, plus the folder listing when enabled.
 - Refining a suggestion with `? <change>` resends your earlier requests in that chain and the commands suggested for them (the first and the last four at most, each capped in length).
 - With Ollama, nothing leaves your machine.
-- The log of accepted suggestions is stored in a user-only local file (mode `600`) with the same secret redaction; `"learn": false` turns it off.
+- The log of accepted suggestions is stored in a user-only local file (mode `600`) with the same secret redaction; `"learn": false` turns it off. A line you type by hand after clearing a suggestion is not logged under that suggestion's request.
 
 Set `"send_dir_listing": false` to disable folder listings everywhere, or inspect any exact request payload locally before sending:
 

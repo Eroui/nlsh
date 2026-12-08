@@ -274,10 +274,12 @@ _nlsh_run_fix() {
 }
 
 # Record an accepted suggestion ($2) for the request chain ($1) in the local
-# history, in the background so Enter isn't slowed down. nlsh itself skips
-# dangerous commands and honours "learn": false.
+# history, in the background so Enter isn't slowed down. $3 is the command
+# that was suggested: nlsh only learns $2 while it is still close to it, so a
+# line typed by hand after Ctrl+U isn't filed under the earlier request.
+# nlsh itself also skips dangerous commands and honours "learn": false.
 _nlsh_learn() {
-  NLSH_SHELL=zsh command $NLSH_BIN learn --request "$1" -- "$2" >/dev/null 2>&1 &!
+  NLSH_SHELL=zsh command $NLSH_BIN learn --request "$1" --suggested "$3" -- "$2" >/dev/null 2>&1 &!
 }
 
 # Strip leading and trailing whitespace from $1 into $REPLY.
@@ -341,7 +343,7 @@ _nlsh_accept_line() {
 
   # Running a suggestion (possibly edited) teaches nlsh the user's habits.
   if (( _nlsh_active && ! _nlsh_is_fix && $#_nlsh_hist_reqs )) && [[ $_nlsh_kind == suggest ]]; then
-    _nlsh_learn "${(j:; :)_nlsh_hist_reqs}" "$BUFFER"
+    _nlsh_learn "${(j:; :)_nlsh_hist_reqs}" "$BUFFER" "${_nlsh_hist_cmds[-1]}"
   fi
 
   _nlsh_reset

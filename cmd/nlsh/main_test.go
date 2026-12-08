@@ -156,10 +156,19 @@ func TestLearnAndHistory(t *testing.T) {
 	if err := cmdLearn([]string{"--request", "call api", "--", "curl -H 'Authorization: Bearer s3cret' x"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := cmdLearn([]string{"--request", "edit me", "--suggested", "ls -la src", "--", "ls -la src | head"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdLearn([]string{"--request", "typed over", "--suggested", "ls -la src", "--", "echo HANDTYPED"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmdLearn([]string{"--", "ls"}); err == nil {
 		t.Error("learn without --request was accepted")
 	}
 	b, _ := os.ReadFile(hist)
+	if !strings.Contains(string(b), "ls -la src | head") || strings.Contains(string(b), "HANDTYPED") {
+		t.Errorf("learn ignored --suggested:\n%s", b)
+	}
 	if !strings.Contains(string(b), "fd -e go") || strings.Contains(string(b), "rm -rf") || strings.Contains(string(b), "s3cret") {
 		t.Errorf("history file:\n%s", b)
 	}
@@ -257,5 +266,26 @@ func TestVersionString(t *testing.T) {
 	version, commit, date = "0.1.0", "abc1234", "2026-12-04T21:00:00Z"
 	if got, want := versionString(), "nlsh 0.1.0 (abc1234, 2026-12-04T21:00:00Z)"; got != want {
 		t.Errorf("versionString() = %q, want %q", got, want)
+	}
+}
+
+func TestCloseToSuggestion(t *testing.T) {
+	cases := []struct {
+		ran, suggested string
+		want           bool
+	}{
+		{"ls -la", "ls -la", true},
+		{"ls -la src | head", "ls -la src", true},
+		{"du -sh * | sort -h", "du -sh *", true},
+		{"pwd", "pwd", true},
+		{"echo HANDTYPED", "echo NLSH_$((40+2))", false},
+		{"git push", "git status", false},
+		{"cat notes.txt", "ls -la", false},
+		{"", "ls", false},
+	}
+	for _, tc := range cases {
+		if got := closeToSuggestion(tc.ran, tc.suggested); got != tc.want {
+			t.Errorf("closeToSuggestion(%q, %q) = %v, want %v", tc.ran, tc.suggested, got, tc.want)
+		}
 	}
 }
