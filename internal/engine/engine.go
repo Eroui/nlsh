@@ -16,7 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"nlsh/internal/provider"
+	"github.com/Eroui/nlsh/internal/provider"
 )
 
 // Risk levels, ordered from least to most dangerous.

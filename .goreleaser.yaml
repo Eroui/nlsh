@@ -1,0 +1,84 @@
+version: 2
+
+project_name: nlsh
+
+before:
+  hooks:
+    - go vet ./...
+
+builds:
+  - id: nlsh
+    main: ./cmd/nlsh
+    binary: nlsh
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - shell/nlsh.zsh
+
+nfpms:
+  - id: nlsh
+    package_name: nlsh
+    homepage: https://github.com/Eroui/nlsh
+    maintainer: Eroui <12142236+Eroui@users.noreply.github.com>
+    description: Plain-English to shell commands, right in your zsh prompt.
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    recommends:
+      - zsh
+
+homebrew_casks:
+  - name: nlsh
+    repository:
+      owner: Eroui
+      name: homebrew-tap
+      branch: main
+      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+    directory: Casks
+    homepage: https://github.com/Eroui/nlsh
+    description: Plain-English to shell commands, right in your zsh prompt.
+    license: MIT
+    skip_upload: auto
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/nlsh"]
+          end
+    caveats: |
+      To enable the zsh "?" widget, add this line to ~/.zshrc:
+        eval "$(nlsh init zsh)"
+
+      Then reload your shell (source ~/.zshrc).
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge"
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
