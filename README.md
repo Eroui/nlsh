@@ -324,11 +324,11 @@ Each request sends only:
 
 Additional safeguards:
 - `?? <command>` and `Ctrl+X ?` do **not** send folder listings, though they send the command text itself to the active provider.
-- Common secret patterns are redacted before sending: `Authorization:` headers of any scheme, `X-...-Key`/`...-Token` and `Cookie` headers, `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_PAT=` values, `user:password@` in URLs, `curl -u user:pass`, `--password`/`--token`/`--api-key` values, and `-p` passwords for `mysql`, `docker login` and `sshpass`. This applies to your request text and refinements too. Commands longer than 2,000 characters are refused, and commands longer than 2,000 characters are refused — though you should still avoid explaining lines containing secrets with a cloud provider.
+- Common secret patterns are redacted before sending: `Authorization:` headers of any scheme (whole multi-part values such as `Digest` or `AWS4-HMAC-SHA256`), `X-...-Key`/`...-Token` and `Cookie` headers, `curl -b` cookies, `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_PAT=` values, `user:password@` in URLs, `curl -u user:pass`, `--password`/`--token`/`--pat`/`--api-key`/`--private-key` values, and `-p` passwords for `mysql`, `docker login` and `sshpass`. This applies to your request text, refinements and the earlier suggestions resent with them too. Commands longer than 2,000 characters are refused — though you should still avoid explaining lines containing secrets with a cloud provider.
 - `? fix` sends only the last command line you ran and its exit status (**never its output**), with the same secret redaction and 2,000-character limit, plus the folder listing when enabled.
 - Refining a suggestion with `? <change>` resends your earlier requests in that chain and the commands suggested for them (the first and the last four at most, each capped in length).
 - With Ollama, nothing leaves your machine.
-- The log of accepted suggestions is stored in a user-only local file (mode `600`) with the same secret redaction; `"learn": false` turns it off. A line you type by hand after clearing a suggestion is not logged under that suggestion's request.
+- The log of accepted suggestions is stored in a user-only local file (mode `600`) with the same secret redaction; `"learn": false` turns it off. A line you type by hand after clearing a suggestion (other than `? <change>`) is treated as your own command: it gets no danger prompt and is not logged under that suggestion's request.
 
 Set `"send_dir_listing": false` to disable folder listings everywhere, or inspect any exact request payload locally before sending:
 

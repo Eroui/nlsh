@@ -405,18 +405,12 @@ func cmdConfig() error {
 func cmdLearn(args []string) error {
 	fs := flag.NewFlagSet("learn", flag.ContinueOnError)
 	request := fs.String("request", "", "the request the command was suggested for")
-	suggested := fs.String("suggested", "", "the command nlsh suggested, if known")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	cmd := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if strings.TrimSpace(*request) == "" || cmd == "" {
-		return fmt.Errorf("usage: nlsh learn --request <request> [--suggested <command>] -- <command>")
-	}
-	// A line typed by hand after clearing a suggestion is not an answer to
-	// the request, so it must not be kept as an example for it.
-	if *suggested != "" && !closeToSuggestion(cmd, *suggested) {
-		return nil
+		return fmt.Errorf("usage: nlsh learn --request <request> -- <command>")
 	}
 	cfg, err := config.Load("", "")
 	if err != nil {
@@ -433,27 +427,6 @@ func cmdLearn(args []string) error {
 		Request: engine.MaskSecrets(*request),
 		Command: engine.MaskSecrets(cmd),
 	})
-}
-
-// closeToSuggestion reports whether ran still looks like an edit of the
-// suggested command: the same program, with more than half of the
-// suggestion's words kept.
-func closeToSuggestion(ran, suggested string) bool {
-	a, b := strings.Fields(ran), strings.Fields(suggested)
-	if len(a) == 0 || len(b) == 0 || a[0] != b[0] {
-		return false
-	}
-	have := make(map[string]bool, len(a))
-	for _, w := range a {
-		have[w] = true
-	}
-	kept := 0
-	for _, w := range b {
-		if have[w] {
-			kept++
-		}
-	}
-	return kept*2 > len(b)
 }
 
 func cmdHistory(args []string) error {
