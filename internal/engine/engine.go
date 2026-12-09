@@ -329,7 +329,7 @@ func BuildRefineRequest(history []Turn, query string, c Context) provider.Reques
 		u.WriteByte('\n')
 	}
 	if len(history) == 0 {
-		fmt.Fprintf(&u, "Request: %s", query)
+		fmt.Fprintf(&u, "Request: %s", maskSecrets(query))
 		return provider.Request{
 			System:    fmt.Sprintf(systemPrompt, c.Shell, c.OS),
 			Messages:  []provider.Message{{Role: "user", Content: u.String()}},
@@ -345,10 +345,10 @@ func BuildRefineRequest(history []Turn, query string, c Context) provider.Reques
 		}
 		prev, _ := json.Marshal(struct {
 			Command string `json:"command"`
-		}{capText(t.Command, MaxExplainCmdLen)})
+		}{capText(maskSecrets(t.Command), MaxExplainCmdLen)})
 		msgs = append(msgs, provider.Message{Role: "assistant", Content: string(prev)})
 	}
-	msgs = append(msgs, provider.Message{Role: "user", Content: "Refine: " + query})
+	msgs = append(msgs, provider.Message{Role: "user", Content: "Refine: " + maskSecrets(query)})
 	return provider.Request{
 		System:    fmt.Sprintf(systemPrompt, c.Shell, c.OS),
 		Messages:  msgs,
@@ -356,23 +356,83 @@ func BuildRefineRequest(history []Turn, query string, c Context) provider.Reques
 	}
 }
 
-var secretMaskRules = []struct {
+// secretValue matches a quoted or bare value that follows a secret's name.
+const secretValue = `(?:'[^']*'|"[^"]*"|[^\s'"` + "`" + `]+)`
+
+const (
+	// Header names whose whole value is a credential.
+	secretHeaders = `(?:Proxy-Authorization|Authorization|(?:Set-)?Cookie|X-[\w-]*|[\w-]*-(?:Key|Token|Secret|Auth))`
+	// An optional auth scheme kept in the output (Bearer, Basic, Digest,
+	// AWS4-HMAC-SHA256, ...), so the model still sees what kind it is.
+	authScheme = `(?:[A-Za-z][\w-]*\s+)?`
+	// One "token" of an unquoted header value: a bare word or key="value".
+	headerToken = `(?:[\w-]+=)?(?:"[^"\n]*"|[^\s"'` + "`" + `,]+)`
+	// curl options up to -u/--user, across URLs and headers with & or ;.
+	curlUserFlag = `\bcurl\b[^\n|]*?\s(?:-u|-U|--user|--proxy-user)(?:\s+|=)?`
+	curlCookie   = `\bcurl\b[^\n|]*?\s(?:-b|--cookie)(?:\s+|=)?`
+)
+
+type maskRule struct {
 	re   *regexp.Regexp
 	repl string
-}{
-	{regexp.MustCompile(`(?i)\b(Bearer\s+)[^\s"'` + "`" + `]+`), `${1}[REDACTED]`},
-	{regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD)=)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
-	{regexp.MustCompile(`(\bmysql\b[^\n;&|]*\s-p)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
+	keep *regexp.Regexp // matches that also match keep are left alone
 }
 
-// MaskSecrets redacts common secret patterns (Bearer tokens, *_KEY=,
-// *_TOKEN=, *_SECRET=, *_PASSWORD= values and mysql -p passwords).
+var secretMaskRules = []maskRule{
+	// Quoted headers: everything up to the closing quote is the secret, so
+	// multi-part values (Digest ..., AWS4-HMAC-SHA256 ..., a=1; b=2) are
+	// covered whole.
+	{re: regexp.MustCompile(`(?i)('\s*` + secretHeaders + `\s*:\s*` + authScheme + `)[^'\n]+`), repl: `${1}[REDACTED]`},
+	{re: regexp.MustCompile(`(?i)("\s*` + secretHeaders + `\s*:\s*` + authScheme + `)(?:[^"\\\n]|\\.)+`), repl: `${1}[REDACTED]`},
+	// Unquoted Authorization values, including comma-separated parts.
+	{re: regexp.MustCompile(`(?i)\b((?:Proxy-)?Authorization\s*:\s*` + authScheme + `)` + headerToken + `(?:\s*,\s*` + headerToken + `)*`), repl: `${1}[REDACTED]`},
+	{re: regexp.MustCompile(`(?i)\b(Bearer\s+)[^\s"'` + "`" + `]+`), repl: `${1}[REDACTED]`},
+	// Unquoted key and token headers: X-API-Key, X-Auth-Token, Private-Token, ...
+	{re: regexp.MustCompile(`(?i)\b((?:X-[\w-]*|[\w-]*-)(?:Key|Token|Secret|Auth)\s*:\s*)[^\s"'` + "`" + `]+`), repl: `${1}[REDACTED]`},
+	{re: regexp.MustCompile(`(?i)\b((?:Set-)?Cookie\s*:\s*)[^"'` + "`" + `\n]+`), repl: `${1}[REDACTED]`},
+	// NAME=value assignments for keys, tokens, secrets, passwords and PATs.
+	{re: regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|_PASS|_PWD|_PAT|CREDENTIALS?)=)` + secretValue), repl: `${1}[REDACTED]`},
+	// user:password in URLs, and long tokens used as the URL user name.
+	{re: regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@'"]*:)[^\s/@'"]+(@)`), repl: `${1}[REDACTED]${2}`},
+	{re: regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[A-Za-z0-9_-]{20,}(@)`), repl: `${1}[REDACTED]${2}`},
+	// curl -u / --user user:password, quoted (spaces allowed) or bare.
+	{re: regexp.MustCompile(`(` + curlUserFlag + `'[^':\n]*:)[^'\n]+`), repl: `${1}[REDACTED]`},
+	{re: regexp.MustCompile(`(` + curlUserFlag + `"[^":\n]*:)[^"\n]+`), repl: `${1}[REDACTED]`},
+	{re: regexp.MustCompile(`(` + curlUserFlag + `[^\s:'"]+:)[^\s'"]+`), repl: `${1}[REDACTED]`},
+	// curl -b / --cookie name=value (a cookie file name is left alone).
+	{re: regexp.MustCompile(`(` + curlCookie + `)(?:'[^'\n]*=[^'\n]*'|"[^"\n]*=[^"\n]*"|[^\s'"]*=[^\s'"]*)`), repl: `${1}[REDACTED]`},
+	// --password, --token, --pat, --api-key, --private-key, --client-secret,
+	// ... with a value. --password-stdin and --no-password are left alone.
+	{
+		re:   regexp.MustCompile(`(?i)(\s--?(?:[a-z0-9]+[-_])*(?:password|passwd|pass|pwd|pat|token|api[-_]?key|access[-_]key|secret[-_]key|private[-_]key|secret|credentials?)(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s'"` + "`" + `-][^\s'"` + "`" + `]*)`),
+		repl: `${1}[REDACTED]`,
+		keep: regexp.MustCompile(`(?i)^\s--?no[-_]`),
+	},
+	// -p<password> for mysql, -p <password> for registry logins and sshpass.
+	{re: regexp.MustCompile(`(\bmysql\b[^\n;&|]*\s-p)` + secretValue), repl: `${1}[REDACTED]`},
+	{re: regexp.MustCompile(`(\b(?:(?:docker|podman|nerdctl|buildah|skopeo)\b[^\n;&|]*\blogin|sshpass)\b[^\n;&|]*\s-p\s*)` + secretValue), repl: `${1}[REDACTED]`},
+}
+
+// MaskSecrets redacts common secret patterns: Authorization, cookie, key
+// and token headers, *_KEY= / *_TOKEN= / *_PAT= style assignments,
+// user:password in URLs and curl -u, curl -b cookies, --password / --token /
+// --api-key style values, and -p passwords for mysql, registry logins and
+// sshpass.
 func MaskSecrets(s string) string { return maskSecrets(s) }
 
 func maskSecrets(cmd string) string {
 	s := cmd
 	for _, mr := range secretMaskRules {
-		s = mr.re.ReplaceAllString(s, mr.repl)
+		if mr.keep == nil {
+			s = mr.re.ReplaceAllString(s, mr.repl)
+			continue
+		}
+		s = mr.re.ReplaceAllStringFunc(s, func(m string) string {
+			if mr.keep.MatchString(m) {
+				return m
+			}
+			return mr.re.ReplaceAllString(m, mr.repl)
+		})
 	}
 	return s
 }
@@ -635,7 +695,9 @@ var rules = []rule{
 	danger(`\b(nc|ncat|netcat|socat)\b.*(\s-[a-zA-Z]*[ec]\s|--(sh-)?exec\b|EXEC:|SYSTEM:)`),
 
 	// Network data uploads and exfiltration
-	danger(`(?s)\bcurl\b.*(\s(-[a-zA-Z]*[dFT]([^a-zA-Z]|$)|--(data(-[a-z]+)?|form(-string)?|upload-file|json)\b)|\s(-[a-zA-Z]*X|--request)\s*=?\s*(POST|PUT|PATCH|DELETE)\b)`),
+	// -d/-F/-T with or without an attached value (-dfoo, -Ffile=@a), and
+	// write methods in any case (-X delete).
+	danger(`(?s)\bcurl\b.*(\s(-[a-zA-Z]*[dFT]|--(data(-[a-z]+)?|form(-string)?|upload-file|json)\b)|\s(-[a-zA-Z]*X|--request)\s*=?\s*['"]?(?i:POST|PUT|PATCH|DELETE)\b)`),
 	danger(`(?s)\bwget\b.*(--post-(data|file)|--body-(data|file)|--method\s*=?\s*(POST|PUT|PATCH|DELETE)\b)`),
 	danger(`\b(scp|rsync)\b.*\s+\S+\s+(\S+:|rsync://)`),
 	// Pipe or stdin redirect into nc/socat/ssh/sftp/ftp (plain `ssh host` stays safe)
@@ -702,16 +764,12 @@ var rules = []rule{
 	caution(`(^|[^>2&])>\s*[^&\s]`), // overwrite redirect
 	caution(`\b(brew|npm|pip3?|cargo|go)\s+(install|uninstall|remove|upgrade)`),
 	caution(`\bgit\s+(push|commit|checkout|rebase|merge|stash\s+drop)`),
-}
-
-// LocalRisk is a model-independent safety net: it never lowers risk.
-func LocalRisk(cmd string) string {
-	r := RiskSafe
-	norm := normalizeForRisk(cmd)
-	for _, ru := range rules {
-		if ru.re.MatchString(cmd) || (norm != cmd && ru.re.MatchString(norm)) {
-			r = maxRisk(r, ru.risk)
-		}
-	}
-	return r
+	// In-place editors
+	caution(`\b(sed|gsed)\b[^\n;&|]*\s(-[a-zA-Z]*i|--in-place)`),
+	caution(`\b(perl|ruby)\b[^\n;&|]*\s-[a-zA-Z]*i`),
+	// Running local scripts, build files and package runners
+	caution(cmdStart + pathPrefix + execTargets + `\s+[^-\s]`),
+	caution(cmdStart + `\.\.?/`),
+	caution(cmdStart + `(npx|pnpx|bunx|uvx|make|gmake|just|rake)\b`),
+	caution(`\b(npm|pnpm|yarn|bun)\s+(run|exec|dlx|x|test|start|install|i|ci|add)\b|\bpipx\s+run\b|\b(go|cargo)\s+(run|generate|test|build|install)\b`),
 }

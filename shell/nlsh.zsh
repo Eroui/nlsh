@@ -28,6 +28,10 @@ typeset -g _nlsh_pending_cmd='' _nlsh_last_cmd=''
 typeset -gi _nlsh_last_status=0
 # 1 while the suggestion on screen came from "? fix" (those aren't learned).
 typeset -gi _nlsh_is_fix=0
+# 1 once the line was cleared (e.g. Ctrl+U) while a suggestion was shown.
+# "? <change>" still refines it, but any other line is the user's own: it is
+# run as typed, with no danger prompt, and not learned under the request.
+typeset -gi _nlsh_cleared=0
 
 _nlsh_reset() {
   _nlsh_active=0
@@ -35,6 +39,7 @@ _nlsh_reset() {
   _nlsh_risk=''
   _nlsh_kind=''
   _nlsh_is_fix=0
+  _nlsh_cleared=0
   _nlsh_hist_reqs=()
   _nlsh_hist_cmds=()
   region_highlight=("${(@)region_highlight:#*nlsh*}")
@@ -131,6 +136,7 @@ _nlsh_present() {
   _nlsh_drain_typeahead
   _nlsh_original=$orig
   _nlsh_active=1
+  _nlsh_cleared=0
   _nlsh_risk=$risk
   if (( replace_buf )); then
     BUFFER=$cmd
@@ -280,6 +286,19 @@ _nlsh_learn() {
   NLSH_SHELL=zsh command $NLSH_BIN learn --request "$1" -- "$2" >/dev/null 2>&1 &!
 }
 
+# Note when the line is emptied while a suggestion is shown.
+_nlsh_note_clear() {
+  (( _nlsh_active )) && [[ -z $BUFFER ]] && _nlsh_cleared=1
+  return 0
+}
+
+# Line-clearing widgets note the clear right away, even when keys arrive
+# faster than the line is redrawn.
+_nlsh_clear_widget() {
+  zle .$WIDGET
+  _nlsh_note_clear
+}
+
 # Strip leading and trailing whitespace from $1 into $REPLY.
 _nlsh_trim() {
   REPLY=${1#"${1%%[![:space:]]*}"}
@@ -325,6 +344,9 @@ _nlsh_accept_line() {
     fi
     return
   fi
+
+  # A line typed after clearing the suggestion is the user's own command.
+  (( _nlsh_active && _nlsh_cleared )) && _nlsh_reset
 
   # Dangerous suggestions need an explicit "y" on top of Enter.
   if (( _nlsh_active )) && [[ $_nlsh_risk == danger ]]; then
@@ -395,6 +417,10 @@ zle -N _nlsh_explain
 zle -N _nlsh_escape
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-init _nlsh_line_init
+add-zle-hook-widget line-pre-redraw _nlsh_note_clear
+zle -N kill-whole-line _nlsh_clear_widget
+zle -N backward-kill-line _nlsh_clear_widget
+zle -N kill-buffer _nlsh_clear_widget
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec _nlsh_preexec
 # First in line, so $? is still the command's status and not another hook's.

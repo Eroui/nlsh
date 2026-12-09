@@ -330,6 +330,27 @@ expect "tools: warns when the first word is not installed" '"nlsh_not_installed_
 zpty -n -w sh $'\e'; sleep 0.8
 zpty -n -w sh $'\x15\r'
 
+# 19g2. A line typed by hand after Ctrl+U on a suggestion is not learned
+#       under the earlier request.
+zpty -n -w sh $'? print a marker\r'
+expect "learn: suggestion shown before Ctrl+U" 'NLSH_$((40+2))'
+zpty -n -w sh $'\x15echo HANDTYPED_$((40+2))\r'
+expect "learn: hand-typed line runs" 'HANDTYPED_42'
+sleep 0.5
+if grep -q 'HANDTYPED' $NLSH_HISTORY_FILE 2>/dev/null; then print "FAIL - learn: hand-typed line after Ctrl+U not logged"; (( fails++ ))
+else print "ok   - learn: hand-typed line after Ctrl+U not logged"; fi
+
+# 19g3. A hand-typed line after Ctrl+U on a DANGER suggestion runs without
+#       the y/N prompt, and the next "? ..." is a fresh request.
+zpty -n -w sh $'? wipe the build folder\r'
+expect "clear: danger suggestion shown" '[DANGER]'
+zpty -n -w sh $'\x15echo SAFE_MANUAL_$((40+2))\r'
+expect "clear: hand-typed line runs without the danger prompt" 'SAFE_MANUAL_42'
+zpty -n -w sh $'? print a marker\r'
+expect "clear: next ? is a fresh request" 'NLSH_$((40+2))'
+zpty -n -w sh $'\e'; sleep 0.8
+zpty -n -w sh $'\x15\r'
+
 # 19h. Accepted suggestions are learned locally and come back as examples;
 #      dangerous ones and fixes are never learned.
 zpty -n -w sh $'? learn-check print marker\r'
