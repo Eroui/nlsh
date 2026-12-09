@@ -50,7 +50,7 @@ homebrew_casks:
       owner: Eroui
       name: homebrew-tap
       branch: main
-      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+      token: '{{ .Env.HOMEBREW_TAP_TOKEN }}'
     directory: Casks
     homepage: https://github.com/Eroui/nlsh
     description: Plain-English to shell commands, right in your zsh prompt.
