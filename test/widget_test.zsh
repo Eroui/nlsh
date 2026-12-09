@@ -344,6 +344,16 @@ else print "ok   - learn: danger and fix suggestions not logged"; fi
 if [[ $(stat -c %a $NLSH_HISTORY_FILE 2>/dev/null || stat -f %Lp $NLSH_HISTORY_FILE) == 600 ]]; then print "ok   - learn: history file is private (600)"
 else print "FAIL - learn: history file is private (600)"; (( fails++ )); fi
 
+# 19i. Clearing a suggestion (Ctrl+U) and running a manual command must not learn it.
+zpty -n -w sh $'? print a marker\r'
+expect "learn-clear: suggestion shown" 'NLSH_$((40+2))'
+zpty -n -w sh $'\x15'; sleep 0.3
+zpty -n -w sh $'echo MANUAL_AFTER_CLEAR\r'
+expect "learn-clear: manual command ran" 'MANUAL_AFTER_CLEAR'
+sleep 0.5
+if grep -q 'MANUAL_AFTER_CLEAR' $NLSH_HISTORY_FILE 2>/dev/null; then print "FAIL - learn-clear: cleared manual command not logged"; (( fails++ ))
+else print "ok   - learn-clear: cleared manual command not logged"; fi
+
 # 20. Malformed explain outputs from NLSH_BIN fail closed without executing.
 run_sync "NLSH_BIN=$tmpdir/explain_one_field.sh"
 zpty -n -w sh $'?? echo BAD_EXP1_$((6*7))\r'

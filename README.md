@@ -324,7 +324,7 @@ Each request sends only:
 
 Additional safeguards:
 - `?? <command>` and `Ctrl+X ?` do **not** send folder listings, though they send the command text itself to the active provider.
-- Common secret patterns (`Bearer` tokens, `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=` values, and `mysql -p...`) are redacted before sending, and commands longer than 2,000 characters are refused — though you should still avoid explaining lines containing secrets with a cloud provider.
+- Common secret patterns (`Authorization` headers of any scheme, `X-*-Key` / `*-Token` headers, `scheme://user:pass@host` URLs, `curl -u`, `docker login -p`, `mysql -p...`, `--token`/`--password`/`--api-key` flags, and `*_KEY=`/`*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_PAT=` values) are redacted before sending (across `?` requests, `? <change>` refinements, `? fix`, `??`/`Ctrl+X ?`, and history logging), and commands longer than 2,000 characters are refused — though you should still avoid explaining lines containing secrets with a cloud provider.
 - `? fix` sends only the last command line you ran and its exit status (**never its output**), with the same secret redaction and 2,000-character limit, plus the folder listing when enabled.
 - Refining a suggestion with `? <change>` resends your earlier requests in that chain and the commands suggested for them (the first and the last four at most, each capped in length).
 - With Ollama, nothing leaves your machine.

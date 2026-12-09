@@ -329,7 +329,7 @@ func BuildRefineRequest(history []Turn, query string, c Context) provider.Reques
 		u.WriteByte('\n')
 	}
 	if len(history) == 0 {
-		fmt.Fprintf(&u, "Request: %s", query)
+		fmt.Fprintf(&u, "Request: %s", maskSecrets(query))
 		return provider.Request{
 			System:    fmt.Sprintf(systemPrompt, c.Shell, c.OS),
 			Messages:  []provider.Message{{Role: "user", Content: u.String()}},
@@ -345,10 +345,10 @@ func BuildRefineRequest(history []Turn, query string, c Context) provider.Reques
 		}
 		prev, _ := json.Marshal(struct {
 			Command string `json:"command"`
-		}{capText(t.Command, MaxExplainCmdLen)})
+		}{capText(maskSecrets(t.Command), MaxExplainCmdLen)})
 		msgs = append(msgs, provider.Message{Role: "assistant", Content: string(prev)})
 	}
-	msgs = append(msgs, provider.Message{Role: "user", Content: "Refine: " + query})
+	msgs = append(msgs, provider.Message{Role: "user", Content: "Refine: " + maskSecrets(query)})
 	return provider.Request{
 		System:    fmt.Sprintf(systemPrompt, c.Shell, c.OS),
 		Messages:  msgs,
@@ -360,13 +360,31 @@ var secretMaskRules = []struct {
 	re   *regexp.Regexp
 	repl string
 }{
+	// Authorization / Proxy-Authorization HTTP headers of any scheme.
+	{regexp.MustCompile(`(?i)\b((?:Proxy-)?Authorization\s*:\s*[A-Za-z0-9_-]+\s+)[^\s"'` + "`" + `;]+`), `${1}[REDACTED]`},
+	// Standalone Bearer tokens.
 	{regexp.MustCompile(`(?i)\b(Bearer\s+)[^\s"'` + "`" + `]+`), `${1}[REDACTED]`},
-	{regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD)=)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
+	// Sensitive API / token / auth HTTP headers.
+	{regexp.MustCompile(`(?i)\b((?:X-[A-Za-z0-9-]+-(?:Key|Token|Secret|Password|Auth)|(?:API|Auth|Access|Private|Secret)[-_]?(?:Key|Token))\s*:\s*)[^\s"'` + "`" + `;]+`), `${1}[REDACTED]`},
+	// URL userinfo passwords (scheme://user:pass@host or scheme://:pass@host).
+	{regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^\s/@:'"` + "`" + `]*:)[^\s/@'"` + "`" + `]+(@)`), `${1}[REDACTED]${2}`},
+	// curl/wget -u/--user/--proxy-user credentials with a password.
+	{regexp.MustCompile(`(?i)(\b(?:curl|wget)\b[^\n;&|]*\s(?:-[uU]|--(?:proxy-)?user)(?:=|\s+)(?:['"])?[^\s:'"` + "`" + `]*:)[^\s'"` + "`" + `]+`), `${1}[REDACTED]`},
+	// mysql -p<password>.
 	{regexp.MustCompile(`(\bmysql\b[^\n;&|]*\s-p)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
+	// docker/podman/nerdctl login -p <password> and redis-cli -a <password>.
+	{regexp.MustCompile(`(\b(?:docker|podman|nerdctl)\s+login\b[^\n;&|]*\s-p(?:=|\s+))(?:'[^']*'|"[^"]*"|[^\s-]\S*)`), `${1}[REDACTED]`},
+	{regexp.MustCompile(`(\bredis-cli\b[^\n;&|]*\s-a\s+)(?:'[^']*'|"[^"]*"|[^\s-]\S*)`), `${1}[REDACTED]`},
+	// Secret CLI flags (--token, --api-key, --password, --secret, --pat, etc.).
+	{regexp.MustCompile(`(?i)((?:^|\s)--?(?:api[-_]?key|apikey|access[-_]?token|auth[-_]?token|client[-_]?secret|secret(?:[-_]?key)?|token|password|passwd|pat)=)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
+	{regexp.MustCompile(`(?i)((?:^|\s)--?(?:api[-_]?key|apikey|access[-_]?token|auth[-_]?token|client[-_]?secret|secret(?:[-_]?key)?|token|password|passwd|pat)\s+)(?:'[^']*'|"[^"]*"|[^\s-]\S*)`), `${1}[REDACTED]`},
+	// Environment variable assignments for keys, secrets, tokens, passwords, and PATs.
+	{regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|_PAT)=)(?:'[^']*'|"[^"]*"|\S+)`), `${1}[REDACTED]`},
 }
 
-// MaskSecrets redacts common secret patterns (Bearer tokens, *_KEY=,
-// *_TOKEN=, *_SECRET=, *_PASSWORD= values and mysql -p passwords).
+// MaskSecrets redacts common credential patterns (Authorization and API-key
+// headers, URL userinfo passwords, curl -u, docker login -p, mysql -p,
+// secret CLI flags, and *_KEY=/*_TOKEN=/*_SECRET=/*_PASSWORD=/*_PAT= assignments).
 func MaskSecrets(s string) string { return maskSecrets(s) }
 
 func maskSecrets(cmd string) string {

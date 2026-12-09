@@ -28,6 +28,9 @@ typeset -g _nlsh_pending_cmd='' _nlsh_last_cmd=''
 typeset -gi _nlsh_last_status=0
 # 1 while the suggestion on screen came from "? fix" (those aren't learned).
 typeset -gi _nlsh_is_fix=0
+# 1 if the user cleared the buffer while a suggestion was active (so a command
+# subsequently typed from scratch is not learned under the earlier request).
+typeset -gi _nlsh_cleared=0
 
 _nlsh_reset() {
   _nlsh_active=0
@@ -35,6 +38,7 @@ _nlsh_reset() {
   _nlsh_risk=''
   _nlsh_kind=''
   _nlsh_is_fix=0
+  _nlsh_cleared=0
   _nlsh_hist_reqs=()
   _nlsh_hist_cmds=()
   region_highlight=("${(@)region_highlight:#*nlsh*}")
@@ -131,6 +135,7 @@ _nlsh_present() {
   _nlsh_drain_typeahead
   _nlsh_original=$orig
   _nlsh_active=1
+  _nlsh_cleared=0
   _nlsh_risk=$risk
   if (( replace_buf )); then
     BUFFER=$cmd
@@ -327,7 +332,7 @@ _nlsh_accept_line() {
   fi
 
   # Dangerous suggestions need an explicit "y" on top of Enter.
-  if (( _nlsh_active )) && [[ $_nlsh_risk == danger ]]; then
+  if (( _nlsh_active && ! _nlsh_cleared )) && [[ $_nlsh_risk == danger ]]; then
     _nlsh_drain_typeahead   # before the prompt, so keys typed after seeing it count
     zle -M 'nlsh: DANGER. Run this command? [y/N]'
     zle -R
@@ -340,7 +345,8 @@ _nlsh_accept_line() {
   fi
 
   # Running a suggestion (possibly edited) teaches nlsh the user's habits.
-  if (( _nlsh_active && ! _nlsh_is_fix && $#_nlsh_hist_reqs )) && [[ $_nlsh_kind == suggest ]]; then
+  # Commands typed after clearing the buffer or flagged danger aren't learned.
+  if (( _nlsh_active && ! _nlsh_cleared && ! _nlsh_is_fix && $#_nlsh_hist_reqs )) && [[ $_nlsh_kind == suggest && $_nlsh_risk != danger ]]; then
     _nlsh_learn "${(j:; :)_nlsh_hist_reqs}" "$BUFFER"
   fi
 
@@ -378,6 +384,7 @@ _nlsh_escape() {
 }
 
 _nlsh_line_init() { _nlsh_reset }
+_nlsh_line_pre_redraw() { (( _nlsh_active )) && [[ -z $BUFFER ]] && _nlsh_cleared=1; }
 
 # Remember each command line the shell runs and its exit status, for "? fix".
 # Lines nlsh handles itself ("? ...", "?? ...") never run, so they are skipped.
@@ -395,6 +402,7 @@ zle -N _nlsh_explain
 zle -N _nlsh_escape
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-init _nlsh_line_init
+add-zle-hook-widget line-pre-redraw _nlsh_line_pre_redraw
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec _nlsh_preexec
 # First in line, so $? is still the command's status and not another hook's.

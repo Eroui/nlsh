@@ -546,6 +546,101 @@ func TestBuildExplainRequestMasksSecrets(t *testing.T) {
 	}
 }
 
+func TestMaskSecretsPatterns(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		secrets  []string
+		contains []string
+	}{
+		{
+			name:     "curl -u user:pass",
+			in:       `curl -u admin:hunter2 https://example.com`,
+			secrets:  []string{"hunter2"},
+			contains: []string{"curl -u admin:[REDACTED] https://example.com"},
+		},
+		{
+			name:     "Authorization Basic header",
+			in:       `curl -H "Authorization: Basic dXNlcjpwYXNz" https://example.com`,
+			secrets:  []string{"dXNlcjpwYXNz"},
+			contains: []string{`"Authorization: Basic [REDACTED]"`},
+		},
+		{
+			name:     "X-API-Key header",
+			in:       `curl -H "X-API-Key: abc123" https://example.com`,
+			secrets:  []string{"abc123"},
+			contains: []string{`"X-API-Key: [REDACTED]"`},
+		},
+		{
+			name:     "URL userinfo password",
+			in:       `psql postgres://app:hunter2@db.example.com/prod`,
+			secrets:  []string{"hunter2"},
+			contains: []string{"postgres://app:[REDACTED]@db.example.com/prod"},
+		},
+		{
+			name:     "docker login -p",
+			in:       `docker login -u me -p hunter2 registry.example.com`,
+			secrets:  []string{"hunter2"},
+			contains: []string{"docker login -u me -p [REDACTED] registry.example.com"},
+		},
+		{
+			name:     "CLI token and api-key flags",
+			in:       `mycli --token abc123 --api-key=xyz789 deploy`,
+			secrets:  []string{"abc123", "xyz789"},
+			contains: []string{"--token [REDACTED]", "--api-key=[REDACTED]"},
+		},
+		{
+			name:     "PAT env var assignment",
+			in:       `export GITHUB_PAT=ghp_abc123`,
+			secrets:  []string{"ghp_abc123"},
+			contains: []string{"export GITHUB_PAT=[REDACTED]"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := MaskSecrets(tc.in)
+			for _, sec := range tc.secrets {
+				if strings.Contains(got, sec) {
+					t.Errorf("secret %q leaked in %q", sec, got)
+				}
+			}
+			for _, want := range tc.contains {
+				if !strings.Contains(got, want) {
+					t.Errorf("MaskSecrets(%q) = %q, want substring %q", tc.in, got, want)
+				}
+			}
+		})
+	}
+
+	nonSecrets := []string{
+		`PATH=/usr/bin:/bin`,
+		`COMPAT=1`,
+		`curl -s https://example.com:8080/user@host`,
+		`curl -u admin https://example.com`,
+	}
+	for _, s := range nonSecrets {
+		if got := MaskSecrets(s); got != s {
+			t.Errorf("MaskSecrets(%q) = %q, altered non-secret input", s, got)
+		}
+	}
+}
+
+func TestBuildRequestAndRefineMaskCurrentQuery(t *testing.T) {
+	req := BuildRequest(`run curl -u me:hunter2 https://example.com`, Context{OS: "linux", Shell: "zsh"})
+	if msg := req.Messages[0].Content; strings.Contains(msg, "hunter2") || !strings.Contains(msg, "me:[REDACTED]") {
+		t.Errorf("plain request leaked secret: %q", msg)
+	}
+
+	ref := BuildRefineRequest([]Turn{
+		{Request: "call api", Command: "curl -H 'X-API-Key: prevsec' https://example.com"},
+	}, `use --token newsec instead`, Context{OS: "linux", Shell: "zsh"})
+	for _, m := range ref.Messages {
+		if strings.Contains(m.Content, "prevsec") || strings.Contains(m.Content, "newsec") {
+			t.Errorf("secret leaked in refine message: %q", m.Content)
+		}
+	}
+}
+
 func TestBuildRefineRequestSendsHistoryAsTurns(t *testing.T) {
 	c := Context{OS: "macOS", Shell: "zsh", Cwd: "~/proj", Entries: []string{"main.go"}}
 	req := BuildRefineRequest([]Turn{
