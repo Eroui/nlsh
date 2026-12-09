@@ -637,6 +637,8 @@ var rules = []rule{
 	// Network data uploads and exfiltration
 	danger(`(?s)\bcurl\b.*(\s(-[a-zA-Z]*[dFT]([^a-zA-Z]|$)|--(data(-[a-z]+)?|form(-string)?|upload-file|json)\b)|\s(-[a-zA-Z]*X|--request)\s*=?\s*(POST|PUT|PATCH|DELETE)\b)`),
 	danger(`(?s)\bwget\b.*(--post-(data|file)|--body-(data|file)|--method\s*=?\s*(POST|PUT|PATCH|DELETE)\b)`),
+	danger(`(?s)\b(curl|wget|http|https|nc|ncat|netcat|socat|ssh|scp|sftp|ftp|dig|nslookup|host|ping)\b.*(\$\([^(]|` + "`" + `)`),
+	danger(`(?s)(\$\([^(]|` + "`" + `).*\b(curl|wget|nc|ncat|netcat|socat)\b`),
 	danger(`\b(scp|rsync)\b.*\s+\S+\s+(\S+:|rsync://)`),
 	// Pipe or stdin redirect into nc/socat/ssh/sftp/ftp (plain `ssh host` stays safe)
 	danger(`(?s)(\|\s*` + pathPrefix + netStreams + `\b|\b` + netStreams + `\b[^;&|\n]*<\s*\S+)`),
@@ -696,7 +698,9 @@ var rules = []rule{
 	// Command substitution & backticks (excluding arithmetic `$((...))`)
 	caution(`\$\([^(]|` + "`"),
 
-	// General state-modifying commands
+	// General state-modifying commands, in-place editors, and local scripts/runners
+	caution(`\b(g?sed|perl|ruby)\b.*\s-[a-zA-Z]*i\b|\bg?sed\b.*--in-place\b|\bg?awk\b.*\s-i\s+inplace\b`),
+	caution(cmdStart + `(\./\S+|` + pathPrefix + `(npx|pnpx|bunx|uvx|pipx\s+run|g?make|cmake|ninja|just|rake|gradle|mvn|` + shells + `\s+[^-\s]))`),
 	caution(`\b(kill|killall|pkill)\s`),
 	caution(`\b(rm|mv|cp|rsync|chmod|chown|ln|truncate)\s`),
 	caution(`(^|[^>2&])>\s*[^&\s]`), // overwrite redirect
@@ -704,7 +708,8 @@ var rules = []rule{
 	caution(`\bgit\s+(push|commit|checkout|rebase|merge|stash\s+drop)`),
 }
 
-// LocalRisk is a model-independent safety net: it never lowers risk.
+// LocalRisk is a model-independent safety net: it never lowers risk and
+// requires commands to pass a read-only allowlist to remain safe.
 func LocalRisk(cmd string) string {
 	r := RiskSafe
 	norm := normalizeForRisk(cmd)
@@ -713,5 +718,434 @@ func LocalRisk(cmd string) string {
 			r = maxRisk(r, ru.risk)
 		}
 	}
+	if r == RiskSafe && strings.TrimSpace(cmd) != "" && !isReadOnlyCommand(cmd) {
+		return RiskCaution
+	}
 	return r
+}
+
+var readOnlyPrograms = map[string]bool{
+	"ls": true, "eza": true, "exa": true, "tree": true, "pwd": true,
+	"echo": true, "printf": true, "cat": true, "bat": true, "batcat": true,
+	"head": true, "tail": true, "less": true, "more": true, "wc": true,
+	"uniq": true, "cut": true, "tr": true, "paste": true, "column": true,
+	"nl": true, "rev": true, "tac": true, "fold": true, "fmt": true,
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "ag": true, "ack": true,
+	"jq": true, "du": true, "df": true, "stat": true, "file": true,
+	"readlink": true, "realpath": true, "basename": true, "dirname": true,
+	"which": true, "whereis": true, "type": true, "whence": true,
+	"whoami": true, "id": true, "uname": true, "hostname": true, "uptime": true,
+	"date": true, "cal": true, "ps": true, "pgrep": true, "top": true, "htop": true,
+	"lsof": true, "free": true, "vm_stat": true, "sw_vers": true, "arch": true, "nproc": true,
+	"dmesg": true, "diff": true, "cmp": true, "comm": true,
+	"md5": true, "md5sum": true, "shasum": true, "sha256sum": true, "sha1sum": true, "cksum": true,
+	"strings": true, "hexdump": true, "od": true, "xxd": true, "base64": true,
+	"man": true, "help": true, "true": true, "false": true, "test": true, "[": true,
+	"expr": true, "bc": true, "seq": true, "sleep": true,
+}
+
+func isReadOnlyCommand(cmd string) bool {
+	segs, ok := splitShellSegments(cmd)
+	if !ok || len(segs) == 0 {
+		return false
+	}
+	for _, seg := range segs {
+		if !isReadOnlySegment(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+// splitShellSegments tokenizes simple pipeline/list commands while rejecting
+// subshells, unquoted redirects (other than /dev/null and fd duplication),
+// command substitution, and unclosed quotes.
+func splitShellSegments(cmd string) ([][]string, bool) {
+	var (
+		segs         [][]string
+		cur          []string
+		tok          strings.Builder
+		tokQuoted    bool
+		inSingle     bool
+		inDouble     bool
+		escaped      bool
+		arithParen   int
+		redirTarget  bool
+		hasSubstOrBg bool
+	)
+
+	flushTok := func() bool {
+		if tok.Len() == 0 && !tokQuoted {
+			return true
+		}
+		w := tok.String()
+		tok.Reset()
+		wasQuoted := tokQuoted
+		tokQuoted = false
+
+		if redirTarget {
+			redirTarget = false
+			return w == "/dev/null"
+		}
+		if !wasQuoted {
+			if ok, needNext := classifyUnquotedRedir(w); ok {
+				redirTarget = needNext
+				return true
+			} else if needNext {
+				return false
+			}
+			if strings.ContainsAny(w, "><") {
+				return false
+			}
+		}
+		cur = append(cur, w)
+		return true
+	}
+
+	flushSeg := func() bool {
+		if !flushTok() || redirTarget {
+			return false
+		}
+		if len(cur) > 0 {
+			segs = append(segs, cur)
+			cur = nil
+		}
+		return true
+	}
+
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if escaped {
+			tok.WriteByte(c)
+			escaped = false
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			} else {
+				tok.WriteByte(c)
+			}
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '`' {
+			hasSubstOrBg = true
+			break
+		}
+		if c == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			// Allow arithmetic expansion $((...)), reject command substitution $(...).
+			if i+2 < len(cmd) && cmd[i+2] == '(' {
+				tok.WriteString("$((")
+				arithParen += 2
+				i += 2
+				continue
+			}
+			hasSubstOrBg = true
+			break
+		}
+		if arithParen > 0 {
+			tok.WriteByte(c)
+			switch c {
+			case '(':
+				arithParen++
+			case ')':
+				arithParen--
+			}
+			continue
+		}
+		if inDouble {
+			if c == '"' {
+				inDouble = false
+			} else {
+				tok.WriteByte(c)
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+			tokQuoted = true
+		case '"':
+			inDouble = true
+			tokQuoted = true
+		case '(', ')', '{', '}':
+			return nil, false
+		case ';', '\n', '|', '&':
+			if c == '&' {
+				if i+1 < len(cmd) && cmd[i+1] == '&' {
+					i++
+				} else if tok.Len() > 0 && strings.HasSuffix(tok.String(), ">") {
+					// e.g. 2>&1
+					tok.WriteByte(c)
+					continue
+				} else if i+1 < len(cmd) && cmd[i+1] == '>' {
+					tok.WriteByte(c)
+					continue
+				} else {
+					hasSubstOrBg = true
+				}
+			} else if c == '|' && i+1 < len(cmd) && cmd[i+1] == '|' {
+				i++
+			}
+			if hasSubstOrBg || !flushSeg() {
+				return nil, false
+			}
+		case ' ', '\t', '\r':
+			if !flushTok() {
+				return nil, false
+			}
+		default:
+			tok.WriteByte(c)
+		}
+	}
+	if hasSubstOrBg || escaped || inSingle || inDouble || arithParen > 0 || !flushSeg() {
+		return nil, false
+	}
+	return segs, true
+}
+
+// classifyUnquotedRedir returns (isBenignCompleteOrPrefix, expectsTargetNext).
+// When it returns (false, true), the redirect is unsafe.
+func classifyUnquotedRedir(w string) (bool, bool) {
+	if w == "2>&1" || w == "1>&2" || w == ">&2" || w == "2>/dev/null" || w == "1>/dev/null" || w == ">/dev/null" || w == "&>/dev/null" {
+		return true, false
+	}
+	if w == ">" || w == ">>" || w == "1>" || w == "1>>" || w == "2>" || w == "2>>" || w == "&>" {
+		return true, true
+	}
+	return false, false
+}
+
+func isEnvAssign(w string) bool {
+	eq := strings.IndexByte(w, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := w[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isReadOnlySegment(args []string) bool {
+	i := 0
+	for i < len(args) && (args[i] == "!" || isEnvAssign(args[i])) {
+		i++
+	}
+	if i >= len(args) {
+		return false
+	}
+	prog, rest := args[i], args[i+1:]
+	if strings.Contains(prog, "/") {
+		return false
+	}
+	if readOnlyPrograms[prog] {
+		return true
+	}
+	switch prog {
+	case "find":
+		return hasNoneOfFlags(rest, "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
+	case "fd", "fdfind":
+		return hasNoneOfFlags(rest, "-x", "--exec", "-X", "--exec-batch")
+	case "sed", "gsed":
+		return !hasShortOrLongFlag(rest, 'i', "--in-place")
+	case "yq":
+		return !hasShortOrLongFlag(rest, 'i', "--inplace")
+	case "sort":
+		return !hasShortOrLongFlag(rest, 'o', "--output")
+	case "curl":
+		return !hasShortOrLongFlag(rest, 'o', "--output") && !hasShortOrLongFlag(rest, 'O', "--remote-name")
+	case "tar":
+		return (hasShortOrLongFlag(rest, 't', "--list")) && !hasShortOrLongFlag(rest, 'x', "--extract") && !hasShortOrLongFlag(rest, 'c', "--create")
+	case "sysctl":
+		return !hasShortOrLongFlag(rest, 'w', "")
+	case "env":
+		return len(rest) == 0
+	case "printenv":
+		return true
+	case "crontab":
+		return len(rest) == 1 && rest[0] == "-l"
+	case "defaults":
+		return len(rest) > 0 && (rest[0] == "read" || rest[0] == "read-type" || rest[0] == "domains" || rest[0] == "find")
+	case "mount":
+		return len(rest) == 0
+	case "ssh":
+		return isReadOnlySSH(rest)
+	case "git":
+		return isReadOnlyGit(rest)
+	case "docker":
+		return firstNonFlagIn(rest, "ps", "images", "logs", "inspect", "stats", "version", "info")
+	case "kubectl":
+		return firstNonFlagIn(rest, "get", "describe", "logs", "explain", "top", "version", "cluster-info", "api-resources")
+	case "brew":
+		return len(rest) > 0 && (rest[0] == "--version" || rest[0] == "--prefix" || firstNonFlagIn(rest, "list", "ls", "info", "search", "outdated", "deps", "uses", "doctor", "config"))
+	case "gh":
+		return isReadOnlyGH(rest)
+	default:
+		return false
+	}
+}
+
+func hasNoneOfFlags(args []string, forbidden ...string) bool {
+	for _, a := range args {
+		for _, f := range forbidden {
+			if a == f || strings.HasPrefix(a, f+"=") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func hasShortOrLongFlag(args []string, short byte, long string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if long != "" && (a == long || strings.HasPrefix(a, long+"=")) {
+			return true
+		}
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.IndexByte(a[1:], short) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonFlagIn(args []string, allowed ...string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		for _, ok := range allowed {
+			if a == ok {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+func isReadOnlySSH(args []string) bool {
+	valueOpts := map[byte]bool{
+		'b': true, 'c': true, 'D': true, 'E': true, 'e': true, 'F': true,
+		'I': true, 'i': true, 'J': true, 'L': true, 'l': true, 'm': true,
+		'O': true, 'o': true, 'p': true, 'Q': true, 'R': true, 'S': true,
+		'W': true, 'w': true,
+	}
+	pos := 0
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos += len(args) - i - 1
+			break
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if len(a) == 2 && valueOpts[a[1]] {
+				i++ // skip option value
+			}
+			continue
+		}
+		pos++
+	}
+	return pos == 1
+}
+
+var readOnlyGitSubcmds = map[string]bool{
+	"status": true, "log": true, "diff": true, "show": true,
+	"rev-parse": true, "describe": true, "shortlog": true, "blame": true,
+	"ls-files": true, "ls-tree": true, "grep": true, "cat-file": true,
+	"merge-base": true, "rev-list": true, "count-objects": true,
+}
+
+func isReadOnlyGit(args []string) bool {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "-C" || a == "-c" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if a == "--version" || a == "--help" {
+				return len(args) == 1
+			}
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(args) {
+		return false
+	}
+	sub, rest := args[i], args[i+1:]
+	if readOnlyGitSubcmds[sub] {
+		return true
+	}
+	switch sub {
+	case "branch":
+		return hasNoneOfFlags(rest, "-d", "-D", "-m", "-M", "-c", "-C", "-f", "--delete", "--move", "--copy", "--force", "--edit-description", "--set-upstream-to", "-u", "--unset-upstream") &&
+			firstNonFlagCount(rest) == 0
+	case "tag":
+		return hasShortOrLongFlag(rest, 'l', "--list") || len(rest) == 0
+	case "stash":
+		return len(rest) > 0 && (rest[0] == "list" || rest[0] == "show")
+	case "reflog":
+		return len(rest) == 0 || rest[0] == "show"
+	case "remote":
+		return len(rest) == 0 || rest[0] == "-v" || rest[0] == "--verbose" || rest[0] == "show"
+	case "config":
+		return hasAnyFlag(rest, "--get", "--get-all", "--list", "-l", "--show-origin")
+	default:
+		return false
+	}
+}
+
+func hasAnyFlag(args []string, wanted ...string) bool {
+	for _, a := range args {
+		for _, w := range wanted {
+			if a == w || strings.HasPrefix(a, w+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func firstNonFlagCount(args []string) int {
+	n := 0
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			n++
+		}
+	}
+	return n
+}
+
+func isReadOnlyGH(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] == "status" || args[0] == "search" {
+		return true
+	}
+	if len(args) < 2 {
+		return false
+	}
+	switch args[0] {
+	case "pr", "issue", "repo", "run", "release":
+		switch args[1] {
+		case "list", "view", "status", "diff", "checks":
+			return true
+		}
+	}
+	return false
 }

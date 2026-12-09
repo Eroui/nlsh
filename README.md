@@ -304,7 +304,7 @@ nlsh explain --dry-run -- rm -rf ./build
 ## Safety & Privacy
 
 > [!IMPORTANT]
-> **Nothing executes without explicit confirmation.** Type-ahead keys entered while waiting on a model are discarded (`_nlsh_drain_typeahead`), and the built-in `LocalRisk` check can never downgrade a risk rating.
+> **Nothing executes without explicit confirmation.** Type-ahead keys entered while waiting on a model are discarded (`_nlsh_drain_typeahead`), and the built-in `LocalRisk` check can never downgrade a risk rating — it only keeps known read-only commands as `safe`, elevating unrecognized or state-changing commands to at least `caution`.
 
 | Risk tag | Prompt styling | Confirmation needed |
 | --- | --- | --- |
