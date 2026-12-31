@@ -199,13 +199,13 @@ That's all — `nlsh` uses Ollama at `localhost:11434` out of the box. On a Mac 
 <summary><strong>Option B — Cloud Providers (Groq, Gemini, OpenRouter, Anthropic, OpenAI)</strong></summary>
 <br/>
 
-Store a provider API key in the macOS Keychain (input hidden):
+On **macOS**, store a provider API key in the Keychain (input hidden):
 
 ```bash
 nlsh key set groq
 ```
 
-Then select the provider in `~/.config/nlsh/config.json`, or skip the Keychain and export the provider's environment variable (for example `GROQ_API_KEY`).
+On **Linux** (or if you prefer environment variables on macOS), export the provider's environment variable instead — for example `export GROQ_API_KEY=...` (`nlsh key set` uses the macOS `security` Keychain CLI). Then select the provider in `~/.config/nlsh/config.json`.
 
 | Provider | Default model | Key | Cost |
 | --- | --- | --- | --- |
@@ -238,7 +238,7 @@ Run `nlsh providers` to see this list, with the active provider starred.
 }
 ```
 
-`kind` is `openai` (OpenAI wire format) or `anthropic`. For a keyed endpoint, add `"key_env": "MY_KEY_VAR"` and `"need_key": true`, or store the key with `nlsh key set <name>`.
+`kind` is `openai` (OpenAI wire format) or `anthropic`. For a keyed endpoint, add `"key_env": "MY_KEY_VAR"` and `"need_key": true` (and export `MY_KEY_VAR`), or on macOS store the key in Keychain with `nlsh key set <name>`.
 
 </details>
 
@@ -283,10 +283,10 @@ Environment variables override `config.json`, handy for one-off tries:
 
 Check what's in effect with `nlsh config`.
 
-- **Lookup order:** scoped `NLSH_API_KEY`, the provider's own env var, then the Keychain (service `nlsh`, account = provider name).
+- **Lookup order:** scoped `NLSH_API_KEY`, the provider's own env var, then the macOS Keychain (service `nlsh`, account = provider name; set `NLSH_NO_KEYCHAIN=1` to skip Keychain lookup).
 - `NLSH_API_KEY` scoping uses `NLSH_API_KEY_PROVIDER` or `NLSH_PROVIDER` and does not inherit the `provider` field from `config.json`.
 - API keys are only sent over `https` (or plain `http` to `localhost`/loopback), and cross-host redirects are refused.
-- Remove a stored key with `nlsh key delete <provider>`.
+- On macOS, remove a stored Keychain key with `nlsh key delete <provider>`.
 
 </details>
 
@@ -394,6 +394,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines and [SECURITY.
 
 1. Remove `eval "$(nlsh init zsh)"` (or `source .../nlsh.zsh`) from `~/.zshrc`.
 2. Uninstall via `brew uninstall nlsh`, delete `~/nlsh`, or remove the binary, along with `~/.config/nlsh` and optionally `~/.local/state/nlsh`.
-3. Run `nlsh key delete <provider>` for any stored Keychain keys before deleting the binary.
+3. On macOS, run `nlsh key delete <provider>` for any stored Keychain keys before deleting the binary.
 
 </details>
