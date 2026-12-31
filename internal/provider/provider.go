@@ -64,7 +64,7 @@ var Presets = map[string]Preset{
 		Description: "Claude via the Anthropic API (paid credits).",
 	},
 	"groq": {
-		Settings:    Settings{Kind: "openai", BaseURL: "https://api.groq.com/openai/v1", Model: "llama-3.3-70b-versatile", KeyEnv: "GROQ_API_KEY", NeedKey: true},
+		Settings:    Settings{Kind: "openai", BaseURL: "https://api.groq.com/openai/v1", Model: "openai/gpt-oss-120b", KeyEnv: "GROQ_API_KEY", NeedKey: true},
 		Description: "Groq cloud. Free tier with a free account key.",
 	},
 	"openrouter": {
@@ -76,7 +76,7 @@ var Presets = map[string]Preset{
 		Description: "Google Gemini. Free tier with a free AI Studio key.",
 	},
 	"openai": {
-		Settings:    Settings{Kind: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4.1-mini", KeyEnv: "OPENAI_API_KEY", NeedKey: true},
+		Settings:    Settings{Kind: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-6-luna", KeyEnv: "OPENAI_API_KEY", NeedKey: true},
 		Description: "OpenAI API (paid).",
 	},
 }
