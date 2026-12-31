@@ -38,6 +38,7 @@ go build -o bin/nlsh ./cmd/nlsh
 go vet ./...
 go test -race ./...
 zsh test/widget_test.zsh
+golangci-lint run ./...   # v2.15, same as CI
 ```
 
 CI runs these checks on every pull request across Linux and macOS, along with `golangci-lint`, `govulncheck`, and `release-check` (GoReleaser snapshot build and packaging).
