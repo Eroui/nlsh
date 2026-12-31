@@ -45,13 +45,15 @@ func (o *OpenAICompat) buildPayload(req Request) (string, []byte, error) {
 		MaxTokens           int      `json:"max_tokens,omitempty"`
 		MaxCompletionTokens int      `json:"max_completion_tokens,omitempty"`
 		ReasoningEffort     string   `json:"reasoning_effort,omitempty"`
+		IncludeReasoning    *bool    `json:"include_reasoning,omitempty"`
 		Temperature         *float64 `json:"temperature,omitempty"`
 	}{Model: o.s.Model}
-	temperature := 0.0
+	temperature, includeReasoning := 0.0, false
 	switch {
 	case o.isHost("api.openai.com") && isModel(o.s.Model, "gpt-6-luna"):
-		// Rejects temperature, and reasons by default, which would use up the
-		// reply's token limit.
+		// Reasons by default, which would use up the reply's token limit, so
+		// turn that off. Temperature is left out as a precaution: the model
+		// rejects it while reasoning, and some endpoints reject it always.
 		body.MaxCompletionTokens = req.MaxTokens
 		body.ReasoningEffort = "none"
 	case o.isHost("api.groq.com") && strings.HasPrefix(o.s.Model, "openai/gpt-oss-"):
@@ -61,6 +63,7 @@ func (o *OpenAICompat) buildPayload(req Request) (string, []byte, error) {
 			body.MaxCompletionTokens = req.MaxTokens + reasoningHeadroom
 		}
 		body.ReasoningEffort = "low"
+		body.IncludeReasoning = &includeReasoning
 		body.Temperature = &temperature
 	default:
 		body.MaxTokens = req.MaxTokens
@@ -115,6 +118,7 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Error *struct {
 			Message string `json:"message"`
@@ -130,5 +134,13 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 	if len(out.Choices) == 0 {
 		return "", fmt.Errorf("%s: empty reply", o.name)
 	}
-	return out.Choices[0].Message.Content, nil
+	choice := out.Choices[0]
+	if strings.TrimSpace(choice.Message.Content) == "" {
+		// For example, reasoning used up the whole token limit ("length").
+		if choice.FinishReason != "" {
+			return "", fmt.Errorf("%s: empty reply (finish_reason: %q)", o.name, choice.FinishReason)
+		}
+		return "", fmt.Errorf("%s: empty reply", o.name)
+	}
+	return choice.Message.Content, nil
 }

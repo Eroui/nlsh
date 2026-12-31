@@ -296,7 +296,7 @@ func TestOpenAICompatModelParameters(t *testing.T) {
 	const (
 		plain    = `{"max_tokens":400,"temperature":0}`
 		luna     = `{"max_completion_tokens":400,"reasoning_effort":"none"}`
-		groqOSS  = `{"max_completion_tokens":1424,"reasoning_effort":"low","temperature":0}`
+		groqOSS  = `{"include_reasoning":false,"max_completion_tokens":1424,"reasoning_effort":"low","temperature":0}`
 		localURL = "http://localhost:1234/v1"
 	)
 	cases := []struct {
@@ -331,6 +331,32 @@ func TestOpenAICompatModelParameters(t *testing.T) {
 			}
 			if string(params) != tc.want {
 				t.Errorf("params = %s, want %s", params, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAICompatEmptyReply(t *testing.T) {
+	cases := []struct {
+		name, reply, want string
+	}{
+		{"truncated, empty content", `{"choices":[{"message":{"content":""},"finish_reason":"length"}]}`, `x: empty reply (finish_reason: "length")`},
+		{"truncated, null content", `{"choices":[{"message":{"content":null},"finish_reason":"length"}]}`, `x: empty reply (finish_reason: "length")`},
+		{"whitespace, no finish reason", `{"choices":[{"message":{"content":" \n"}}]}`, "x: empty reply"},
+		{"no choices", `{"choices":[]}`, "x: empty reply"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.reply))
+			}))
+			defer srv.Close()
+			p, err := New("x", Settings{Kind: "openai", BaseURL: srv.URL, Model: "m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out, err := p.Complete(context.Background(), Request{}); err == nil || err.Error() != tc.want {
+				t.Fatalf("got %q, %v; want error %q", out, err, tc.want)
 			}
 		})
 	}
