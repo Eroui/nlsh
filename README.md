@@ -386,6 +386,8 @@ zsh test/widget_test.zsh    # drives a real interactive zsh against a fake model
 
 CI runs on every pull request and push to `main` across Linux and macOS: `go build`, `go vet`, `go test -race`, `zsh test/widget_test.zsh`, [golangci-lint](https://golangci-lint.run) (`golangci-lint run ./...`), `govulncheck`, and `release-check` (GoReleaser snapshot build and packaging). Pushing a `v*` tag triggers automated GitHub Releases, [`Eroui/homebrew-tap`](https://github.com/Eroui/homebrew-tap) cask updates, and build provenance attestations.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines and [SECURITY.md](SECURITY.md) for reporting security vulnerabilities privately.
+
 <details>
 <summary><strong>Uninstall</strong></summary>
 <br/>
