@@ -110,7 +110,7 @@ func TestBuildPayload(t *testing.T) {
 	u, body, err := BuildPayload("groq", Settings{
 		Kind:    "openai",
 		BaseURL: "https://api.groq.com/openai/v1",
-		Model:   "llama-3.3-70b-versatile",
+		Model:   "openai/gpt-oss-120b",
 		APIKey:  "secret-test-key",
 		NeedKey: true,
 	}, req)
@@ -127,7 +127,7 @@ func TestBuildPayload(t *testing.T) {
 		Model    string `json:"model"`
 		Messages []struct{ Role, Content string }
 	}
-	if err := json.Unmarshal(body, &oa); err != nil || oa.Model != "llama-3.3-70b-versatile" || len(oa.Messages) != 2 {
+	if err := json.Unmarshal(body, &oa); err != nil || oa.Model != "openai/gpt-oss-120b" || len(oa.Messages) != 2 {
 		t.Errorf("bad openai payload %s: %v", body, err)
 	}
 
@@ -284,5 +284,80 @@ func TestResponseBodySizeBound(t *testing.T) {
 	}
 	if _, err := ap.Complete(context.Background(), Request{}); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("anthropic expected size-limit error, got %v", err)
+	}
+}
+
+func TestOpenAICompatModelParameters(t *testing.T) {
+	groq, openai := Presets["groq"].Settings, Presets["openai"].Settings
+	with := func(s Settings, baseURL, model string) Settings {
+		s.BaseURL, s.Model = baseURL, model
+		return s
+	}
+	const (
+		plain    = `{"max_tokens":400,"temperature":0}`
+		luna     = `{"max_completion_tokens":400,"reasoning_effort":"none"}`
+		groqOSS  = `{"include_reasoning":false,"max_completion_tokens":1424,"reasoning_effort":"low","temperature":0}`
+		localURL = "http://localhost:1234/v1"
+	)
+	cases := []struct {
+		name string
+		s    Settings
+		want string
+	}{
+		{"groq default", groq, groqOSS},
+		{"groq gpt-oss-20b", with(groq, groq.BaseURL, "openai/gpt-oss-20b"), groqOSS},
+		{"groq other model", with(groq, groq.BaseURL, "other"), plain},
+		{"openai default", openai, luna},
+		{"openai snapshot", with(openai, openai.BaseURL, "gpt-6-luna-2026-09-01"), luna},
+		{"openai other model", with(openai, openai.BaseURL, "gpt-4.1"), plain},
+		{"gpt-oss elsewhere", with(groq, localURL, "openai/gpt-oss-20b"), plain},
+		{"ollama default", Presets["ollama"].Settings, plain},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, body, err := BuildPayload("x", tc.s, Request{Messages: []Message{{"user", "q"}}, MaxTokens: 400})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			delete(got, "model")
+			delete(got, "messages")
+			params, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(params) != tc.want {
+				t.Errorf("params = %s, want %s", params, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAICompatEmptyReply(t *testing.T) {
+	cases := []struct {
+		name, reply, want string
+	}{
+		{"truncated, empty content", `{"choices":[{"message":{"content":""},"finish_reason":"length"}]}`, `x: empty reply (finish_reason: "length")`},
+		{"truncated, null content", `{"choices":[{"message":{"content":null},"finish_reason":"length"}]}`, `x: empty reply (finish_reason: "length")`},
+		{"whitespace, no finish reason", `{"choices":[{"message":{"content":" \n"}}]}`, "x: empty reply"},
+		{"no choices", `{"choices":[]}`, "x: empty reply"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.reply))
+			}))
+			defer srv.Close()
+			p, err := New("x", Settings{Kind: "openai", BaseURL: srv.URL, Model: "m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out, err := p.Complete(context.Background(), Request{}); err == nil || err.Error() != tc.want {
+				t.Fatalf("got %q, %v; want error %q", out, err, tc.want)
+			}
+		})
 	}
 }

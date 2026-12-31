@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -18,17 +19,56 @@ type OpenAICompat struct {
 
 func (o *OpenAICompat) Name() string { return o.name }
 
+// reasoningHeadroom is the extra token allowance for models that always reason
+// before replying.
+const reasoningHeadroom = 1024
+
+// isHost reports whether the provider's endpoint is on the given host.
+func (o *OpenAICompat) isHost(host string) bool {
+	u, err := url.Parse(o.s.BaseURL)
+	return err == nil && strings.EqualFold(u.Hostname(), host)
+}
+
+// isModel reports whether model is name or a dated snapshot of it.
+func isModel(model, name string) bool {
+	return model == name || strings.HasPrefix(model, name+"-20")
+}
+
 func (o *OpenAICompat) buildPayload(req Request) (string, []byte, error) {
 	type msg struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
 	}
 	body := struct {
-		Model       string  `json:"model"`
-		Messages    []msg   `json:"messages"`
-		MaxTokens   int     `json:"max_tokens,omitempty"`
-		Temperature float64 `json:"temperature"`
-	}{Model: o.s.Model, MaxTokens: req.MaxTokens, Temperature: 0}
+		Model               string   `json:"model"`
+		Messages            []msg    `json:"messages"`
+		MaxTokens           int      `json:"max_tokens,omitempty"`
+		MaxCompletionTokens int      `json:"max_completion_tokens,omitempty"`
+		ReasoningEffort     string   `json:"reasoning_effort,omitempty"`
+		IncludeReasoning    *bool    `json:"include_reasoning,omitempty"`
+		Temperature         *float64 `json:"temperature,omitempty"`
+	}{Model: o.s.Model}
+	temperature, includeReasoning := 0.0, false
+	switch {
+	case o.isHost("api.openai.com") && isModel(o.s.Model, "gpt-6-luna"):
+		// Reasons by default, which would use up the reply's token limit, so
+		// turn that off. Temperature is left out as a precaution: the model
+		// rejects it while reasoning, and some endpoints reject it always.
+		body.MaxCompletionTokens = req.MaxTokens
+		body.ReasoningEffort = "none"
+	case o.isHost("api.groq.com") && strings.HasPrefix(o.s.Model, "openai/gpt-oss-"):
+		// Reasoning can't be turned off and counts towards the limit, so keep
+		// it low and leave room for it on top of the reply.
+		if req.MaxTokens > 0 {
+			body.MaxCompletionTokens = req.MaxTokens + reasoningHeadroom
+		}
+		body.ReasoningEffort = "low"
+		body.IncludeReasoning = &includeReasoning
+		body.Temperature = &temperature
+	default:
+		body.MaxTokens = req.MaxTokens
+		body.Temperature = &temperature
+	}
 	if req.System != "" {
 		body.Messages = append(body.Messages, msg{"system", req.System})
 	}
@@ -39,8 +79,7 @@ func (o *OpenAICompat) buildPayload(req Request) (string, []byte, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	url := strings.TrimRight(o.s.BaseURL, "/") + "/chat/completions"
-	return url, buf, nil
+	return strings.TrimRight(o.s.BaseURL, "/") + "/chat/completions", buf, nil
 }
 
 func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error) {
@@ -79,6 +118,7 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Error *struct {
 			Message string `json:"message"`
@@ -94,5 +134,13 @@ func (o *OpenAICompat) Complete(ctx context.Context, req Request) (string, error
 	if len(out.Choices) == 0 {
 		return "", fmt.Errorf("%s: empty reply", o.name)
 	}
-	return out.Choices[0].Message.Content, nil
+	choice := out.Choices[0]
+	if strings.TrimSpace(choice.Message.Content) == "" {
+		// For example, reasoning used up the whole token limit ("length").
+		if choice.FinishReason != "" {
+			return "", fmt.Errorf("%s: empty reply (finish_reason: %q)", o.name, choice.FinishReason)
+		}
+		return "", fmt.Errorf("%s: empty reply", o.name)
+	}
+	return choice.Message.Content, nil
 }

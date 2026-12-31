@@ -210,11 +210,11 @@ nlsh key set groq
 | Provider | Default model | Key | Cost |
 | --- | --- | --- | --- |
 | `ollama` | `qwen2.5-coder:7b` | none | free, runs on your machine |
-| `groq` | `llama-3.3-70b-versatile` | `GROQ_API_KEY` | free tier |
+| `groq` | `openai/gpt-oss-120b` | `GROQ_API_KEY` | free tier |
 | `gemini` | `gemini-2.5-flash` | `GEMINI_API_KEY` | free tier |
 | `openrouter` | `meta-llama/llama-3.3-70b-instruct:free` | `OPENROUTER_API_KEY` | free models available |
 | `anthropic` | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` | paid |
-| `openai` | `gpt-4.1-mini` | `OPENAI_API_KEY` | paid |
+| `openai` | `gpt-6-luna` | `OPENAI_API_KEY` | paid |
 
 Run `nlsh providers` to see this list, with the active provider starred.
 
@@ -249,7 +249,7 @@ Settings live in `~/.config/nlsh/config.json`. Every field is optional:
 ```json
 {
   "provider": "groq",
-  "model": "llama-3.3-70b-versatile",
+  "model": "openai/gpt-oss-120b",
   "send_dir_listing": true
 }
 ```
@@ -300,7 +300,7 @@ The zsh `?` prefix is one frontend. The same engine is available directly from t
 ```bash
 nlsh suggest -- find files bigger than 100MB                                     # prints the command
 nlsh suggest --format=json -- list docker containers
-nlsh suggest --provider groq --model llama-3.1-8b-instant -- show disk usage
+nlsh suggest --provider groq --model openai/gpt-oss-20b -- show disk usage
 nlsh suggest --dry-run -- show disk usage                                        # show exact payload without calling the model
 nlsh suggest --prev-request "list files" --prev-command "ls" -- only .go files   # refine an earlier suggestion
 nlsh fix --status 127 -- gti status                                              # suggest a fix for a command that failed
