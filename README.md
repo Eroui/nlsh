@@ -10,6 +10,7 @@
 
 [![CI](https://github.com/Eroui/nlsh/actions/workflows/ci.yml/badge.svg)](https://github.com/Eroui/nlsh/actions/workflows/ci.yml)
 [![Security](https://github.com/Eroui/nlsh/actions/workflows/security.yml/badge.svg)](https://github.com/Eroui/nlsh/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/Eroui/nlsh?style=flat-square&color=2ea44f)](https://github.com/Eroui/nlsh/releases/latest)
 ![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-zero%20(stdlib%20only)-2ea44f?style=flat-square)
 ![Shell zsh](https://img.shields.io/badge/zsh-macOS%20%26%20Linux-161B22?style=flat-square&logo=gnu-bash&logoColor=white)
@@ -109,6 +110,8 @@ brew install Eroui/tap/nlsh
 echo 'eval "$(nlsh init zsh)"' >> ~/.zshrc
 ```
 
+Published via the [`Eroui/homebrew-tap`](https://github.com/Eroui/homebrew-tap) cask (macOS & Linux, `arm64` & `amd64`). Update later with `brew upgrade nlsh`.
+
 ### Go install (macOS & Linux)
 
 ```bash
@@ -138,6 +141,16 @@ Then enable the `zsh` integration:
 
 ```bash
 echo 'eval "$(nlsh init zsh)"' >> ~/.zshrc
+```
+
+To verify a downloaded archive or package against the release checksums and GitHub build provenance attestation:
+
+```bash
+# Checksum verification
+sha256sum --ignore-missing -c checksums.txt   # or: shasum -a 256 --ignore-missing -c checksums.txt
+
+# Build provenance attestation (requires GitHub CLI)
+gh attestation verify ./nlsh_* --repo Eroui/nlsh
 ```
 
 </details>
@@ -371,7 +384,7 @@ go test ./...
 zsh test/widget_test.zsh    # drives a real interactive zsh against a fake model
 ```
 
-CI runs on every pull request and push to `main` across Linux and macOS: `go build`, `go vet`, `go test -race`, `zsh test/widget_test.zsh`, [golangci-lint](https://golangci-lint.run) (`golangci-lint run ./...`), and `govulncheck`.
+CI runs on every pull request and push to `main` across Linux and macOS: `go build`, `go vet`, `go test -race`, `zsh test/widget_test.zsh`, [golangci-lint](https://golangci-lint.run) (`golangci-lint run ./...`), `govulncheck`, and `release-check` (GoReleaser snapshot build and packaging). Pushing a `v*` tag triggers automated GitHub Releases, [`Eroui/homebrew-tap`](https://github.com/Eroui/homebrew-tap) cask updates, and build provenance attestations.
 
 <details>
 <summary><strong>Uninstall</strong></summary>
