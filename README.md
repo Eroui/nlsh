@@ -205,7 +205,7 @@ On **macOS**, store a provider API key in the Keychain (input hidden):
 nlsh key set groq
 ```
 
-On **Linux** (or if you prefer environment variables on macOS), export the provider's environment variable instead — for example `export GROQ_API_KEY=...` (`nlsh key set` uses the macOS `security` Keychain CLI). Then select the provider in `~/.config/nlsh/config.json`.
+`nlsh key set` uses the macOS `security` Keychain CLI, so on **Linux** (or if you prefer environment variables on macOS) export the provider's environment variable instead, for example `export GROQ_API_KEY=...`. Then select the provider in `~/.config/nlsh/config.json`.
 
 | Provider | Default model | Key | Cost |
 | --- | --- | --- | --- |
@@ -280,10 +280,11 @@ Environment variables override `config.json`, handy for one-off tries:
 | `NLSH_BIN` | path to the `nlsh` binary used by the zsh script |
 | `NLSH_HISTORY_FILE` | path to the log of accepted suggestions (default `$XDG_STATE_HOME/nlsh/history.jsonl`, i.e. `~/.local/state/nlsh/history.jsonl`) |
 | `NLSH_EXPLAIN_KEY` | key binding for explaining the current buffer (default `^X?`; set empty to disable) |
+| `NLSH_NO_KEYCHAIN` | set to any non-empty value to skip the macOS Keychain lookup |
 
 Check what's in effect with `nlsh config`.
 
-- **Lookup order:** scoped `NLSH_API_KEY`, the provider's own env var, then the macOS Keychain (service `nlsh`, account = provider name; set `NLSH_NO_KEYCHAIN=1` to skip Keychain lookup).
+- **Lookup order:** scoped `NLSH_API_KEY`, the provider's own env var, then the macOS Keychain (service `nlsh`, account = provider name; set `NLSH_NO_KEYCHAIN` to any non-empty value to skip Keychain lookup).
 - `NLSH_API_KEY` scoping uses `NLSH_API_KEY_PROVIDER` or `NLSH_PROVIDER` and does not inherit the `provider` field from `config.json`.
 - API keys are only sent over `https` (or plain `http` to `localhost`/loopback), and cross-host redirects are refused.
 - On macOS, remove a stored Keychain key with `nlsh key delete <provider>`.
