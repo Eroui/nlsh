@@ -1,0 +1,40 @@
+name: Bug report
+description: Report unexpected behavior or a crash in nlsh
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Briefly describe what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands or keystrokes that trigger the issue. Do not include API keys, secrets, or sensitive data.
+      placeholder: |
+        1. Type `? ...` and press Enter
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Share your environment details (do not paste API keys or config secrets).
+      placeholder: |
+        - nlsh version:
+        - OS / arch:
+        - zsh version:
+        - Provider / model:
+    validations:
+      required: false
