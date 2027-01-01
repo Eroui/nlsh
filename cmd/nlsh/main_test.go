@@ -154,7 +154,7 @@ func TestRelevantExamples(t *testing.T) {
 	}
 	for query, want := range map[string]string{
 		"clean build output":   "",
-		"images":               "docker images | wc -l",
+		"list docker images":   "docker images | wc -l",
 		"remove docker images": "docker rmi old, docker images | wc -l",
 	} {
 		if got := cmds(query); got != want {
@@ -178,7 +178,7 @@ func TestLearnAndHistory(t *testing.T) {
 	if err := cmdLearn([]string{"--request", "clean up", "--", "rm -rf ./build"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdLearn([]string{"--request", "model says no", "--risk", "danger", "--", "echo rated"}); err != nil {
+	if err := cmdLearn([]string{"--request", "model says no", "--risk", " Danger", "--", "echo rated"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmdLearn([]string{"--request", "x", "--risk", "bogus", "--", "ls"}); err == nil {

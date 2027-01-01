@@ -78,7 +78,7 @@ After any command exits non-zero, type `? fix` and press **Enter**. `nlsh` sends
 
 Each suggestion you run (after any edits you make) is logged locally. For future requests, up to three matching past examples are shown to the model as style guidance, so if you consistently pick `fd` over `find`, `nlsh` adapts automatically.
 
-- Dangerous commands (rated so by the model or the built-in check) and `? fix` results are **never** logged or shown to the model as examples.
+- Dangerous commands (rated so by the model or the built-in check) and `? fix` results are **never** logged, and stored entries that the built-in check flags as dangerous are never shown to the model as examples.
 - Inspect stored entries anytime: `nlsh history`
 - Clear the log anytime: `nlsh history clear`
 - See [`learn`](#configuration--cli) below to keep everything strictly local (default) or disable logging altogether.

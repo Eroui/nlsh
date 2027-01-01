@@ -148,9 +148,7 @@ var stopWords = map[string]bool{
 
 func words(s string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
+	for w := range tokens(s) {
 		// Two letters is enough for names like go, js or py.
 		if len([]rune(w)) >= 2 && !stopWords[w] {
 			out[w] = true
@@ -159,14 +157,56 @@ func words(s string) map[string]bool {
 	return out
 }
 
+var (
+	readVerbs = verbSet("list show get count inspect view check describe status print find display")
+	editVerbs = verbSet(`remove delete drop kill stop prune clean clear wipe reset uninstall destroy
+		truncate overwrite start restart install create move rename revert push`)
+)
+
+func verbSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
+}
+
+func tokens(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		out[w] = true
+	}
+	return out
+}
+
+// sameAction reports whether a state-changing entry asks for what query asks:
+// every changing verb of the entry is in query, and every reading verb of
+// query is in the entry.
+func sameAction(entry, query string) bool {
+	e, q := tokens(entry), tokens(query)
+	for w := range e {
+		if editVerbs[w] && !q[w] {
+			return false
+		}
+	}
+	for w := range q {
+		if readVerbs[w] && !e[w] {
+			return false
+		}
+	}
+	return true
+}
+
 // Relevant picks up to n entries whose requests share the most words with
 // query, skipping duplicate commands and entries with nothing in common. Among
 // equal scores the one with fewer unshared words wins, then the newest.
 //
-// Entries for which strict (optional) returns true need more than a shared
-// word or two: either all words of their request are in query, or most words
-// of the two are shared. So "remove docker images" is no example for "count
-// docker images".
+// Entries for which strict (optional) returns true change something, so they
+// need a request that asks for the same kind of thing: most words shared, and
+// no reading or changing verb that only one side has. So "remove docker
+// images" is no example for "list docker images".
 func Relevant(entries []Entry, query string, n int, strict func(Entry) bool) []Entry {
 	q := words(query)
 	if len(q) == 0 || n <= 0 {
@@ -191,7 +231,9 @@ func Relevant(entries []Entry, query string, n int, strict func(Entry) bool) []E
 			continue
 		}
 		unshared := len(ew) + len(q) - 2*shared
-		if shared < len(ew) && shared <= unshared && strict != nil && strict(e) {
+		// A short entry is easily contained in an unrelated query.
+		near := shared > unshared || (shared == len(ew) && len(ew) > 2)
+		if strict != nil && strict(e) && (!near || !sameAction(e.Request, query)) {
 			continue
 		}
 		cands = append(cands, scored{e, shared, unshared, i})

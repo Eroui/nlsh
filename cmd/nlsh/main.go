@@ -425,7 +425,11 @@ func cmdLearn(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	switch *risk {
+	level := strings.ToLower(strings.TrimSpace(*risk))
+	if level == "" && *risk != "" {
+		return fmt.Errorf("empty --risk")
+	}
+	switch level {
 	case "", engine.RiskSafe, engine.RiskCaution, engine.RiskDanger:
 	default:
 		return fmt.Errorf("unexpected risk level %q (want safe, caution or danger)", *risk)
@@ -443,7 +447,7 @@ func cmdLearn(args []string) error {
 	}
 	// Dangerous commands are never kept, so they can't become examples. The
 	// model may have rated one dangerous that the local rules don't know.
-	if *risk == engine.RiskDanger || engine.LocalRisk(cmd) == engine.RiskDanger {
+	if level == engine.RiskDanger || engine.LocalRisk(cmd) == engine.RiskDanger {
 		return nil
 	}
 	return history.Append(history.Path(), history.Entry{

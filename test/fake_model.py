@@ -50,6 +50,8 @@ class H(BaseHTTPRequestHandler):
         elif "tools-check" in user:
             ok = "Installed tools:" in user or "Not installed:" in user
             reply = {"command": "echo TOOLS_%s" % ("SENT" if ok else "MISSING"), "explanation": "Checks the tools line.", "risk": "safe"}
+        elif "short one" in user:
+            reply = {"command": "ps", "explanation": "Short.", "risk": "safe"}
         elif "rated danger" in user:
             # Dangerous according to the model only, not the local rules.
             reply = {"command": "echo RATED_$((40+2))", "explanation": "Rated by the model.", "risk": "danger"}

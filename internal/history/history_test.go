@@ -112,12 +112,27 @@ func TestRelevantStrict(t *testing.T) {
 		"remove docker images":           1,
 		"remove old docker images":       1,
 		"please remove docker images ok": 1, // all its words are in the query
+		"list docker images":             0, // "list" is a stop word, but still a reading verb
+		"show all docker images":         0,
+		"get my docker images":           0,
 	} {
 		if got := len(Relevant(es, query, 3, strict)); got != want {
 			t.Errorf("strict %q: %d entries, want %d", query, got, want)
 		}
 		if got := len(Relevant(es, query, 3, nil)); got != 1 {
 			t.Errorf("not strict %q: %d entries, want 1", query, got)
+		}
+	}
+
+	for _, c := range []struct{ entry, query string }{
+		{"stop running docker containers", "count running docker containers"},
+		{"clean up current directory files", "inspect clean git status output across subprojects today"},
+		{"git branch", "check current git branch upstream tracking status"},
+		{"git branch", "git branch upstream tracking setup"}, // short entry, no verb on either side
+	} {
+		es := []Entry{{Request: c.entry, Command: "x"}}
+		if got := Relevant(es, c.query, 3, strict); len(got) != 0 {
+			t.Errorf("strict entry %q matched %q", c.entry, c.query)
 		}
 	}
 
