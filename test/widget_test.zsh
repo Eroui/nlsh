@@ -373,7 +373,8 @@ back() {  # back <label> <keys that clear the line and bring it back>
   zpty -n -w sh $2
   expect "back: $1 still asks for y" 'Run this command? [y/N]'
   zpty -n -w sh 'n'
-  expect_not "back: $1 and n does not run it" 'WIPED_42' 0.7
+  # Wait for the answer to be handled: keys sent right behind it belong to it.
+  expect "back: $1 and n does not run it" 'nlsh: not run'
   zpty -n -w sh $'\x15\r'
 }
 back "Ctrl+U then undo" $'\x15\x1f\r'
