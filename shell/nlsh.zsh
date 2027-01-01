@@ -32,6 +32,14 @@ typeset -gi _nlsh_is_fix=0
 # "? <change>" still refines it, but any other line is the user's own: it is
 # run as typed, with no danger prompt, and not learned under the request.
 typeset -gi _nlsh_cleared=0
+# The command that was put on screen, the history line it is on, and the line
+# as last drawn.
+typeset -g _nlsh_cmd='' _nlsh_line=''
+typeset -gi _nlsh_histno=0
+# Dangerous commands shown but not confirmed yet, and edited versions of them
+# that left the line. They need "y" however they come back: undo, yank,
+# push-line, history, ... Kept across prompts.
+typeset -ga _nlsh_held_cmds _nlsh_held_lines
 
 _nlsh_reset() {
   _nlsh_active=0
@@ -40,6 +48,8 @@ _nlsh_reset() {
   _nlsh_kind=''
   _nlsh_is_fix=0
   _nlsh_cleared=0
+  _nlsh_cmd=''
+  _nlsh_line=''
   _nlsh_hist_reqs=()
   _nlsh_hist_cmds=()
   region_highlight=("${(@)region_highlight:#*nlsh*}")
@@ -48,14 +58,75 @@ _nlsh_reset() {
 # Throw away keys typed while waiting for the model, so an impatient extra
 # Enter can't run a command the user hasn't seen yet.
 _nlsh_drain_typeahead() {
+  emulate -L zsh
   local _k
-  while read -t 0 -k 1 -s _k; do :; done
+  while builtin read -t 0 -k 1 -s _k; do :; done
+}
+
+# Ask for a "y" and succeed only if that is the answer. Everything that
+# arrives together with the first key (an arrow key, a pasted word) is read as
+# one answer, so the rest of it can't end up on the command line.
+_nlsh_confirm() {
+  emulate -L zsh
+  local key answer=''
+  _nlsh_drain_typeahead   # before the prompt, so keys typed after seeing it count
+  zle -M 'nlsh: DANGER. Run this command? [y/N]'
+  zle -R
+  builtin read -k 1 -s answer || return 1
+  while builtin read -t 0.05 -k 1 -s key; do answer+=$key; done
+  answer=${answer//[$'\r\n']/}
+  [[ ${(L)answer} == y || ${(L)answer} == yes ]]
+}
+
+# Remember $1 in the array named $2, newest last, without duplicates.
+_nlsh_hold() {
+  emulate -L zsh
+  [[ $1 == *[![:space:]]* ]] || return 0
+  local -a held=("${(@P)2}")
+  held=("${(@)held:#$1}" "$1")
+  held=("${(@)held:#}")
+  (( $#held > 20 )) && held=("${(@)held[-20,-1]}")
+  set -A $2 "${held[@]}"
+}
+
+# Succeed if line $1 has an unconfirmed dangerous command in it.
+_nlsh_is_held() {
+  emulate -L zsh
+  local c
+  for c in "${_nlsh_held_cmds[@]}"; do
+    [[ -n $c && $1 == *"$c"* ]] && return 0
+  done
+  for c in "${_nlsh_held_lines[@]}"; do
+    [[ -n $c && $1 == "$c" ]] && return 0
+  done
+  return 1
+}
+
+# Forget the unconfirmed commands found in line $1.
+_nlsh_release() {
+  emulate -L zsh
+  local c
+  local -a keep
+  for c in "${_nlsh_held_cmds[@]}"; do [[ -n $c && $1 != *"$c"* ]] && keep+=("$c"); done
+  _nlsh_held_cmds=("${keep[@]}")
+  keep=()
+  for c in "${_nlsh_held_lines[@]}"; do [[ -n $c && $1 != "$c" ]] && keep+=("$c"); done
+  _nlsh_held_lines=("${keep[@]}")
+}
+
+# Succeed if the line is the user's own and not the suggestion on screen: it
+# was typed after clearing the suggestion, or is another history line.
+_nlsh_own_line() {
+  emulate -L zsh
+  (( _nlsh_cleared || HISTNO != _nlsh_histno )) || return 1
+  [[ -z $_nlsh_cmd || $BUFFER != *"$_nlsh_cmd"* ]]
 }
 
 _nlsh_call() {
+  emulate -L zsh
   local errfile out rc err
   _nlsh_reply=''
-  errfile=$(mktemp "${${TMPDIR:-/tmp}%/}/nlsh.err.XXXXXX") || {
+  errfile=$(command mktemp "${${TMPDIR:-/tmp}%/}/nlsh.err.XXXXXX") || {
     zle -M 'nlsh: failed to create temp file'
     return 1
   }
@@ -112,12 +183,13 @@ _nlsh_first_word() {
 # Set $REPLY to a warning if the command in $1 starts with something this
 # shell can't run (not a command on PATH, alias, function, builtin or keyword).
 _nlsh_check_installed() {
+  emulate -L zsh
   REPLY=''
   _nlsh_first_word "$1"
   local w=$REPLY
   REPLY=''
   [[ -z $w || $w == */* ]] && return   # paths are left to the shell
-  whence -- "$w" >/dev/null 2>&1 && return
+  builtin whence -- "$w" >/dev/null 2>&1 && return
   local shown=${w//[[:cntrl:]]/}
   (( $#shown > 40 )) && shown="${shown[1,39]}…"
   REPLY="warning: \"$shown\" is not installed (not found on PATH)"
@@ -142,6 +214,10 @@ _nlsh_present() {
     BUFFER=$cmd
     CURSOR=$#BUFFER
   fi
+  _nlsh_cmd=$cmd
+  _nlsh_line=$BUFFER
+  _nlsh_histno=$HISTNO
+  [[ $risk == danger ]] && _nlsh_hold "$cmd" _nlsh_held_cmds
 
   region_highlight=("${(@)region_highlight:#*nlsh*}")
   [[ -n $color ]] && region_highlight+=("0 $#BUFFER $color memo=nlsh")
@@ -279,22 +355,46 @@ _nlsh_run_fix() {
   _nlsh_is_fix=1
 }
 
-# Record an accepted suggestion ($2) for the request chain ($1) in the local
-# history, in the background so Enter isn't slowed down. nlsh itself skips
-# dangerous commands and honours "learn": false.
+# Record an accepted suggestion ($2), rated $3, for the request chain ($1) in
+# the local history, in the background so Enter isn't slowed down. nlsh itself
+# skips dangerous commands and honours "learn": false.
 _nlsh_learn() {
-  NLSH_SHELL=zsh command $NLSH_BIN learn --request "$1" -- "$2" >/dev/null 2>&1 &!
+  NLSH_SHELL=zsh command $NLSH_BIN learn --request "$1" --risk "$3" -- "$2" >/dev/null 2>&1 &!
 }
 
-# Note when the line is emptied while a suggestion is shown.
+# Keep track of the line while a suggestion is shown: note when it is emptied,
+# and when the suggestion comes back after that.
 _nlsh_note_clear() {
-  (( _nlsh_active )) && [[ -z $BUFFER ]] && _nlsh_cleared=1
+  emulate -L zsh
+  (( _nlsh_active )) || return 0
+  if [[ -z $BUFFER ]]; then
+    if (( ! _nlsh_cleared )); then
+      # An edited dangerous suggestion can still come back (yank, get-line).
+      [[ $_nlsh_risk == danger ]] && ! _nlsh_own_line && _nlsh_hold "$_nlsh_line" _nlsh_held_lines
+      _nlsh_cleared=1
+    fi
+    return 0
+  fi
+  if (( _nlsh_cleared )); then
+    if [[ -n $_nlsh_cmd && $BUFFER == *"$_nlsh_cmd"* ]]; then
+      _nlsh_cleared=0
+    else
+      # It can also come back as edited, or just a part of it.
+      case ${LASTWIDGET:-} in
+        undo|redo|vi-undo-change|yank|yank-pop|vi-put-*)
+          [[ $BUFFER == "$_nlsh_line" || $_nlsh_cmd == *"$BUFFER"* ]] && _nlsh_cleared=0 ;;
+      esac
+    fi
+  fi
+  (( _nlsh_cleared || HISTNO != _nlsh_histno )) || _nlsh_line=$BUFFER
   return 0
 }
 
-# Line-clearing widgets note the clear right away, even when keys arrive
-# faster than the line is redrawn.
+# Line-clearing and line-pushing widgets note the clear right away, even when
+# keys arrive faster than the line is redrawn.
 _nlsh_clear_widget() {
+  emulate -L zsh
+  _nlsh_note_clear
   zle .$WIDGET
   _nlsh_note_clear
 }
@@ -305,7 +405,10 @@ _nlsh_trim() {
   REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
 }
 
+# Runs for Enter and for the other widgets that accept the line, so none of
+# them gets around the confirmation.
 _nlsh_accept_line() {
+  emulate -L zsh
   if [[ $BUFFER == '??'* ]]; then
     local REPLY
     _nlsh_trim "${BUFFER#\?\?}"
@@ -345,29 +448,40 @@ _nlsh_accept_line() {
     return
   fi
 
-  # A line typed after clearing the suggestion is the user's own command.
-  (( _nlsh_active && _nlsh_cleared )) && _nlsh_reset
+  # A line typed after clearing the suggestion, or another line from history,
+  # is the user's own command.
+  _nlsh_note_clear
+  (( _nlsh_active )) && _nlsh_own_line && _nlsh_reset
+
+  local accept=accept-line
+  case $WIDGET in
+    accept-and-hold|accept-line-and-down-history|accept-and-infer-next-history) accept=$WIDGET ;;
+  esac
 
   # Dangerous suggestions need an explicit "y" on top of Enter.
-  if (( _nlsh_active )) && [[ $_nlsh_risk == danger ]]; then
-    _nlsh_drain_typeahead   # before the prompt, so keys typed after seeing it count
-    zle -M 'nlsh: DANGER. Run this command? [y/N]'
-    zle -R
-    local key
-    read -k 1 -s key
-    if [[ $key != [yY] ]]; then
-      zle -M 'nlsh: not run. Enter to try again, Esc to get your request back.'
+  local danger=0
+  (( _nlsh_active )) && [[ $_nlsh_risk == danger ]] && danger=1
+  _nlsh_is_held "$BUFFER" && danger=1
+  if (( danger )); then
+    if ! _nlsh_confirm; then
+      local msg='nlsh: not run. Enter to try again'
+      (( _nlsh_active )) && msg+=', Esc to get your request back'
+      zle -M "$msg."
       return
     fi
+    _nlsh_release "$BUFFER"
+    # The line comes back on the next prompt, where it needs its own "y".
+    [[ $accept == accept-and-hold ]] && _nlsh_hold "$BUFFER" _nlsh_held_lines
   fi
 
-  # Running a suggestion (possibly edited) teaches nlsh the user's habits.
-  if (( _nlsh_active && ! _nlsh_is_fix && $#_nlsh_hist_reqs )) && [[ $_nlsh_kind == suggest ]]; then
-    _nlsh_learn "${(j:; :)_nlsh_hist_reqs}" "$BUFFER"
+  # Running a suggestion (possibly edited) teaches nlsh the user's habits,
+  # unless it is a dangerous one.
+  if (( _nlsh_active && ! danger && ! _nlsh_is_fix && $#_nlsh_hist_reqs )) && [[ $_nlsh_kind == suggest ]]; then
+    _nlsh_learn "${(j:; :)_nlsh_hist_reqs}" "$BUFFER" "$_nlsh_risk"
   fi
 
   _nlsh_reset
-  zle .accept-line
+  zle .$accept
 }
 
 _nlsh_explain() {
@@ -392,6 +506,8 @@ _nlsh_escape() {
   if (( _nlsh_active )); then
     BUFFER=$_nlsh_original
     CURSOR=$#BUFFER
+    # Explaining a typed line and cancelling gives back the user's own line.
+    [[ $BUFFER == "$_nlsh_cmd" ]] && _nlsh_release "$BUFFER"
     _nlsh_reset
     zle -M 'nlsh: cancelled'
   elif [[ $KEYMAP == viins ]]; then
@@ -413,6 +529,9 @@ _nlsh_precmd() {
 }
 
 zle -N accept-line _nlsh_accept_line
+zle -N accept-and-hold _nlsh_accept_line
+zle -N accept-line-and-down-history _nlsh_accept_line
+zle -N accept-and-infer-next-history _nlsh_accept_line
 zle -N _nlsh_explain
 zle -N _nlsh_escape
 autoload -Uz add-zle-hook-widget
@@ -421,6 +540,9 @@ add-zle-hook-widget line-pre-redraw _nlsh_note_clear
 zle -N kill-whole-line _nlsh_clear_widget
 zle -N backward-kill-line _nlsh_clear_widget
 zle -N kill-buffer _nlsh_clear_widget
+zle -N push-line _nlsh_clear_widget
+zle -N push-line-or-edit _nlsh_clear_widget
+zle -N push-input _nlsh_clear_widget
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec _nlsh_preexec
 # First in line, so $? is still the command's status and not another hook's.

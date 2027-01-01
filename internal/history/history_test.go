@@ -85,7 +85,7 @@ func TestRelevant(t *testing.T) {
 		{now, "find go files again", "fd -e go"},
 		{now, "list the files here", "eza -l"},
 	}
-	got := Relevant(es, "find big go files", 3)
+	got := Relevant(es, "find big go files", 3, nil)
 	var cmds []string
 	for _, e := range got {
 		cmds = append(cmds, e.Command)
@@ -95,11 +95,38 @@ func TestRelevant(t *testing.T) {
 		t.Errorf("Relevant = %v, want %v (best match first, newest among ties, no duplicate commands)", cmds, want)
 	}
 
-	if got := Relevant(es, "list the files", 3); len(got) != 0 {
+	if got := Relevant(es, "list the files", 3, nil); len(got) != 0 {
 		t.Errorf("stop words alone matched: %+v", got)
 	}
-	if got := Relevant(es, "disk", 0); len(got) != 0 {
+	if got := Relevant(es, "disk", 0, nil); len(got) != 0 {
 		t.Errorf("n=0 returned %+v", got)
+	}
+}
+
+func TestRelevantStrict(t *testing.T) {
+	es := []Entry{{Request: "remove docker images", Command: "docker rmi -a"}}
+	strict := func(Entry) bool { return true }
+	for query, want := range map[string]int{
+		"images":                         0, // one generic noun
+		"count docker images":            0,
+		"remove docker images":           1,
+		"remove old docker images":       1,
+		"please remove docker images ok": 1, // all its words are in the query
+	} {
+		if got := len(Relevant(es, query, 3, strict)); got != want {
+			t.Errorf("strict %q: %d entries, want %d", query, got, want)
+		}
+		if got := len(Relevant(es, query, 3, nil)); got != 1 {
+			t.Errorf("not strict %q: %d entries, want 1", query, got)
+		}
+	}
+
+	es = []Entry{
+		{Request: "print marker", Command: "close"},
+		{Request: "print marker in every single color", Command: "far"},
+	}
+	if got := Relevant(es, "print marker", 1, nil); len(got) != 1 || got[0].Command != "close" {
+		t.Errorf("fewer unshared words should win, got %+v", got)
 	}
 }
 

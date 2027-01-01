@@ -160,35 +160,51 @@ func words(s string) map[string]bool {
 }
 
 // Relevant picks up to n entries whose requests share the most words with
-// query, newest first among equal scores, skipping duplicate commands and
-// entries with nothing in common.
-func Relevant(entries []Entry, query string, n int) []Entry {
+// query, skipping duplicate commands and entries with nothing in common. Among
+// equal scores the one with fewer unshared words wins, then the newest.
+//
+// Entries for which strict (optional) returns true need more than a shared
+// word or two: either all words of their request are in query, or most words
+// of the two are shared. So "remove docker images" is no example for "count
+// docker images".
+func Relevant(entries []Entry, query string, n int, strict func(Entry) bool) []Entry {
 	q := words(query)
 	if len(q) == 0 || n <= 0 {
 		return nil
 	}
 	type scored struct {
-		e     Entry
-		score int
-		idx   int
+		e        Entry
+		shared   int
+		unshared int
+		idx      int
 	}
 	var cands []scored
 	for i, e := range entries {
-		score := 0
-		for w := range words(e.Request) {
+		ew := words(e.Request)
+		shared := 0
+		for w := range ew {
 			if q[w] {
-				score++
+				shared++
 			}
 		}
-		if score > 0 {
-			cands = append(cands, scored{e, score, i})
+		if shared == 0 {
+			continue
 		}
+		unshared := len(ew) + len(q) - 2*shared
+		if shared < len(ew) && shared <= unshared && strict != nil && strict(e) {
+			continue
+		}
+		cands = append(cands, scored{e, shared, unshared, i})
 	}
 	sort.SliceStable(cands, func(a, b int) bool {
-		if cands[a].score != cands[b].score {
-			return cands[a].score > cands[b].score
+		x, y := cands[a], cands[b]
+		if x.shared != y.shared {
+			return x.shared > y.shared
 		}
-		return cands[a].idx > cands[b].idx
+		if x.unshared != y.unshared {
+			return x.unshared < y.unshared
+		}
+		return x.idx > y.idx
 	})
 	seen := map[string]bool{}
 	var out []Entry

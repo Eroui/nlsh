@@ -82,7 +82,7 @@ Usage:
                [--prev-request R --prev-command C ...] -- <request>
   nlsh fix --status N [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <failed command>
   nlsh explain [--provider P] [--model M] [--format text|json|zsh] [--dry-run] -- <command>
-  nlsh learn --request R -- <command>   record an accepted suggestion (used by the zsh widget)
+  nlsh learn --request R [--risk safe|caution|danger] -- <command>   record an accepted suggestion (used by the zsh widget)
   nlsh history [clear]    show or delete the local log of accepted suggestions
   nlsh init zsh           print the zsh integration script for eval "$(nlsh init zsh)"
   nlsh providers          list built-in providers
@@ -321,11 +321,27 @@ func gatherContext(cfg config.Resolved, query string) engine.Context {
 	if cfg.LearnExamples && query != "" {
 		// A missing or unreadable log just means no examples.
 		entries, _ := history.Load(history.Path())
-		for _, e := range history.Relevant(entries, query, history.DefaultExamples) {
+		for _, e := range relevantExamples(entries, query) {
 			c.Examples = append(c.Examples, engine.Example{Request: e.Request, Command: e.Command})
 		}
 	}
 	return c
+}
+
+// relevantExamples picks the logged entries to show the model. Entries that
+// are dangerous by the current rules are left out even if they are in the log
+// (from an older version or an edit), and ones that can change something need
+// a closer match than read-only ones.
+func relevantExamples(entries []history.Entry, query string) []history.Entry {
+	kept := make([]history.Entry, 0, len(entries))
+	for _, e := range entries {
+		if engine.LocalRisk(e.Command) != engine.RiskDanger {
+			kept = append(kept, e)
+		}
+	}
+	return history.Relevant(kept, query, history.DefaultExamples, func(e history.Entry) bool {
+		return engine.LocalRisk(e.Command) != engine.RiskSafe
+	})
 }
 
 // historyQuery is the text past requests are matched against: the first
@@ -405,12 +421,18 @@ func cmdConfig() error {
 func cmdLearn(args []string) error {
 	fs := flag.NewFlagSet("learn", flag.ContinueOnError)
 	request := fs.String("request", "", "the request the command was suggested for")
+	risk := fs.String("risk", "", "how the suggestion was rated: safe, caution or danger")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	switch *risk {
+	case "", engine.RiskSafe, engine.RiskCaution, engine.RiskDanger:
+	default:
+		return fmt.Errorf("unexpected risk level %q (want safe, caution or danger)", *risk)
+	}
 	cmd := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if strings.TrimSpace(*request) == "" || cmd == "" {
-		return fmt.Errorf("usage: nlsh learn --request <request> -- <command>")
+		return fmt.Errorf("usage: nlsh learn --request <request> [--risk <level>] -- <command>")
 	}
 	cfg, err := config.Load("", "")
 	if err != nil {
@@ -419,8 +441,9 @@ func cmdLearn(args []string) error {
 	if !cfg.LearnLog {
 		return nil
 	}
-	// Dangerous commands are never kept, so they can't become examples.
-	if engine.LocalRisk(cmd) == engine.RiskDanger {
+	// Dangerous commands are never kept, so they can't become examples. The
+	// model may have rated one dangerous that the local rules don't know.
+	if *risk == engine.RiskDanger || engine.LocalRisk(cmd) == engine.RiskDanger {
 		return nil
 	}
 	return history.Append(history.Path(), history.Entry{

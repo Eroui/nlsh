@@ -78,7 +78,7 @@ After any command exits non-zero, type `? fix` and press **Enter**. `nlsh` sends
 
 Each suggestion you run (after any edits you make) is logged locally. For future requests, up to three matching past examples are shown to the model as style guidance, so if you consistently pick `fd` over `find`, `nlsh` adapts automatically.
 
-- Dangerous commands and `? fix` results are **never** logged.
+- Dangerous commands (rated so by the model or the built-in check) and `? fix` results are **never** logged or shown to the model as examples.
 - Inspect stored entries anytime: `nlsh history`
 - Clear the log anytime: `nlsh history clear`
 - See [`learn`](#configuration--cli) below to keep everything strictly local (default) or disable logging altogether.
@@ -342,7 +342,7 @@ Additional safeguards:
 - `? fix` sends only the last command line you ran and its exit status (**never its output**), with the same secret redaction and 2,000-character limit, plus the folder listing when enabled.
 - Refining a suggestion with `? <change>` resends your earlier requests in that chain and the commands suggested for them (the first and the last four at most, each capped in length).
 - With Ollama, nothing leaves your machine.
-- The log of accepted suggestions is stored in a user-only local file (mode `600`) with the same secret redaction; `"learn": false` turns it off. A line you type by hand after clearing a suggestion (other than `? <change>`) is treated as your own command: it gets no danger prompt and is not logged under that suggestion's request.
+- The log of accepted suggestions is stored in a user-only local file (mode `600`) with the same secret redaction; `"learn": false` turns it off. A line you type by hand after clearing a suggestion (other than `? <change>`) is treated as your own command: it gets no danger prompt and is not logged under that suggestion's request. The same goes for a line picked from shell history. If a `danger` suggestion itself comes back (undo, yank, `push-line`, history), it still needs its `y` until you have confirmed it once.
 
 Set `"send_dir_listing": false` to disable folder listings everywhere, or inspect any exact request payload locally before sending:
 
