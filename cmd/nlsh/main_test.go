@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -257,5 +259,181 @@ func TestVersionString(t *testing.T) {
 	version, commit, date = "0.1.0", "abc1234", "2026-12-04T21:00:00Z"
 	if got, want := versionString(), "nlsh 0.1.0 (abc1234, 2026-12-04T21:00:00Z)"; got != want {
 		t.Errorf("versionString() = %q, want %q", got, want)
+	}
+}
+
+func TestParseRunFlagsStrictness(t *testing.T) {
+	if _, err := parseRunFlags("suggest", []string{"list", "files", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
+		t.Errorf("trailing --dry-run without --: got %v", err)
+	}
+	o, err := parseRunFlags("suggest", []string{"--dry-run", "--", "list", "--color"})
+	if err != nil {
+		t.Errorf("-- separator should allow flag-like request text: %v", err)
+	} else if o.arg != "list --color" || !o.dryRun {
+		t.Errorf("got arg=%q dryRun=%v", o.arg, o.dryRun)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--help"}); !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("--help: got %v, want flag.ErrHelp", err)
+	}
+	var ue usageError
+	if _, err := parseRunFlags("suggest", []string{"--bogus"}); !errors.As(err, &ue) {
+		t.Errorf("unknown flag should be a usage error, got %v", err)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--format", "yaml", "--", "x"}); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Errorf("yaml format: got %v", err)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--dry-run", "--format=zsh", "--", "x"}); err == nil {
+		t.Error("dry-run with zsh format accepted")
+	}
+	if _, err := parseRunFlags("suggest", []string{"--format=zsh", "--", "x"}); err != nil {
+		t.Errorf("zsh format rejected outside dry-run: %v", err)
+	}
+}
+
+func TestFixStatusValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"--", "ls"},
+		{"--status", "256", "--", "ls"},
+		{"--status", "-1", "--", "ls"},
+	} {
+		if err := cmdFix(args); err == nil {
+			t.Errorf("cmdFix(%v) accepted invalid status", args)
+		}
+	}
+	if err := cmdFix([]string{"--status", "255", "--print-request", "--", "ls"}); err != nil {
+		t.Errorf("valid --status 255 rejected: %v", err)
+	}
+	long := strings.Repeat("x", engine.MaxExplainCmdLen+1)
+	if err := cmdFix([]string{"--status", "1", "--print-request", "--", long}); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("overlong --print-request: got %v", err)
+	}
+}
+
+func TestValidationBeforeProvider(t *testing.T) {
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
+	if err := cmdSuggest([]string{"--provider", "groq", "--dry-run", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty request") {
+		t.Errorf("empty suggest: got %v", err)
+	}
+	if err := cmdExplain([]string{"--provider", "groq", "--dry-run", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty command") {
+		t.Errorf("empty explain: got %v", err)
+	}
+	long := strings.Repeat("x", engine.MaxExplainCmdLen+1)
+	if err := cmdExplain([]string{"--provider", "groq", "--", long}); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("overlong explain live: got %v", err)
+	}
+}
+
+func TestCommandArguments(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NLSH_CONFIG", filepath.Join(dir, "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"providers", cmdProviders([]string{"extra"})},
+		{"config", cmdConfig([]string{"extra"})},
+		{"version", cmdVersion([]string{"extra"})},
+	} {
+		if tc.err == nil {
+			t.Errorf("%s accepted extra arguments", tc.name)
+		}
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NLSH_CONFIG", bad)
+	if err := cmdProviders(nil); err == nil {
+		t.Error("providers ignored malformed config")
+	}
+}
+
+func TestTypoRouting(t *testing.T) {
+	if !looksLikeCommand("provider") || !looksLikeCommand("sugest") || !looksLikeCommand("keys") || !looksLikeCommand("fiz") {
+		t.Error("expected close subcommand typos to be detected")
+	}
+	if looksLikeCommand("list") || looksLikeCommand("find") || looksLikeCommand("ls") {
+		t.Error("ordinary request words flagged as commands")
+	}
+}
+
+func TestHelperProcess(t *testing.T) {
+	if os.Getenv("NLSH_CLI_HELPER") != "1" {
+		return
+	}
+	sep := -1
+	for i, a := range os.Args {
+		if a == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 {
+		os.Exit(99)
+	}
+	os.Args = append([]string{"nlsh"}, os.Args[sep+1:]...)
+	main()
+	os.Exit(0)
+}
+
+func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("NLSH_CONFIG", filepath.Join(home, "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
+	t.Setenv("NLSH_PROVIDER", "")
+	cmdArgs := append([]string{"-test.run=^TestHelperProcess$", "--"}, args...)
+	cmd := exec.Command(os.Args[0], cmdArgs...)
+	var out, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "NLSH_CLI_HELPER=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "NLSH_CLI_HELPER=1")
+	err := cmd.Run()
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("run %v: %v", args, err)
+		}
+		code = ee.ExitCode()
+	}
+	return out.String(), errBuf.String(), code
+}
+
+func TestCLIExitCodesAndOutput(t *testing.T) {
+	_, stderr, code := runCLI(t, "suggest", "--help")
+	if code != 0 {
+		t.Errorf("suggest --help exit = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "Usage:") || strings.Contains(stderr, "help requested") {
+		t.Errorf("suggest --help stderr = %q", stderr)
+	}
+
+	_, stderr, code = runCLI(t, "suggest", "--bogus")
+	if code != 2 {
+		t.Errorf("invalid flag exit = %d, want 2", code)
+	}
+	if strings.Count(stderr, "nlsh:") != 1 || strings.Count(stderr, "not defined") != 1 {
+		t.Errorf("invalid flag should print one error, got %q", stderr)
+	}
+
+	_, stderr, code = runCLI(t, "providers", "extra")
+	if code != 2 || strings.Count(stderr, "nlsh:") != 1 {
+		t.Errorf("providers extra: code=%d stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runCLI(t, "keys", "foo")
+	if code != 2 || !strings.Contains(stderr, "unknown command") {
+		t.Errorf("keys typo should be rejected as usage error: code=%d stderr=%q", code, stderr)
 	}
 }

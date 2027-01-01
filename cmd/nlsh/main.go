@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -35,6 +36,16 @@ var (
 	date    = "unknown"
 )
 
+// usageError marks errors caused by invalid CLI input, which exit with status 2.
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+func usagef(format string, a ...any) error {
+	return usageError{fmt.Errorf(format, a...)}
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -55,25 +66,70 @@ func main() {
 	case "init":
 		err = cmdInit(os.Args[2:])
 	case "providers":
-		cmdProviders()
+		err = cmdProviders(os.Args[2:])
 	case "config":
-		err = cmdConfig()
+		err = cmdConfig(os.Args[2:])
 	case "key":
 		err = cmdKey(os.Args[2:])
 	case "version", "-v", "--version":
-		fmt.Println(versionString())
+		err = cmdVersion(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 	default:
-		// Allow `nlsh list files` as a shortcut for suggest.
-		err = cmdSuggest(os.Args[1:])
+		// Allow `nlsh list files` as a shortcut for suggest, but don't let a
+		// likely subcommand typo or a single ambiguous word reach the provider.
+		rest := os.Args[1:]
+		if looksLikeCommand(rest[0]) {
+			err = usagef("unknown command %q; use a subcommand or: nlsh suggest -- %s", rest[0], strings.Join(rest, " "))
+		} else if len(rest) == 1 && !strings.HasPrefix(rest[0], "-") {
+			err = usagef("single-word request needs explicit suggest: nlsh suggest -- %s", rest[0])
+		} else {
+			err = cmdSuggest(rest)
+		}
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "nlsh:", engine.SanitizeDisplay(err.Error(), 300))
-		os.Exit(1)
+	if err == nil {
+		return
 	}
+	if errors.Is(err, flag.ErrHelp) {
+		usage()
+		os.Exit(0)
+	}
+	fmt.Fprintln(os.Stderr, "nlsh:", engine.SanitizeDisplay(err.Error(), 300))
+	var ue usageError
+	if errors.As(err, &ue) {
+		os.Exit(2)
+	}
+	os.Exit(1)
 }
 
+func looksLikeCommand(s string) bool {
+	for _, c := range []string{"suggest", "explain", "fix", "learn", "history", "init", "providers", "config", "key", "version", "help"} {
+		if len(c) >= 3 && editDistance(strings.ToLower(s), c) <= 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(cur[j-1]+1, prev[j]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
 func usage() {
 	fmt.Fprint(os.Stderr, `nlsh: plain English -> shell command
 
@@ -107,6 +163,8 @@ type runOpts struct {
 	prevReqs stringList // earlier requests, oldest first (suggest only)
 	prevCmds stringList // commands suggested for prevReqs, same order
 	status   int        // exit status of the failed command (fix only)
+	// statusSet records whether --status was explicitly given.
+	statusSet bool
 	// printRequest prints the fix request text and exits (fix only).
 	printRequest bool
 }
@@ -135,6 +193,7 @@ func (o runOpts) history() ([]engine.Turn, error) {
 func parseRunFlags(name string, args []string) (runOpts, error) {
 	var o runOpts
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.provider, "provider", "", "provider name (default from config, else ollama)")
 	fs.StringVar(&o.model, "model", "", "model name override")
 	fs.StringVar(&o.format, "format", "text", "output: text, json or zsh")
@@ -149,12 +208,57 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 		fs.Var(&o.prevCmds, "prev-command", "the command suggested for the matching --prev-request (repeatable)")
 	}
 	if err := fs.Parse(args); err != nil {
-		return o, err
+		if errors.Is(err, flag.ErrHelp) {
+			return o, err
+		}
+		return o, usageError{err}
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "status" {
+			o.statusSet = true
+		}
+	})
+	if !separatorUsed(args) {
+		for _, a := range fs.Args() {
+			if len(a) > 1 && strings.HasPrefix(a, "-") {
+				return o, usagef("flag-like argument %q after the request; put flags before the request or use --", a)
+			}
+		}
+	}
+	switch o.format {
+	case "text", "json", "zsh":
+	default:
+		return o, usagef("unsupported --format %q (use text, json or zsh)", o.format)
+	}
+	if o.dryRun && o.format == "zsh" {
+		return o, usagef("--format=zsh is not supported with --dry-run")
 	}
 	o.arg = strings.Join(fs.Args(), " ")
 	return o, nil
 }
 
+// separatorUsed reports whether -- appears before the first positional
+// argument, i.e. was consumed by flag parsing as the end-of-flags marker.
+func separatorUsed(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return true
+		}
+		if a == "-" || !strings.HasPrefix(a, "-") {
+			return false
+		}
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		switch name {
+		case "provider", "model", "format", "timeout", "prev-request", "prev-command", "status":
+			i++
+		}
+	}
+	return false
+}
 func cmdSuggest(args []string) error {
 	o, err := parseRunFlags("suggest", args)
 	if err != nil {
@@ -164,15 +268,15 @@ func cmdSuggest(args []string) error {
 	if err != nil {
 		return err
 	}
+	q := strings.TrimSpace(o.arg)
+	if q == "" {
+		return usagef("empty request")
+	}
 	cfg, err := config.Load(o.provider, o.model)
 	if err != nil {
 		return err
 	}
 	if o.dryRun {
-		q := strings.TrimSpace(o.arg)
-		if q == "" {
-			return fmt.Errorf("empty request")
-		}
 		req := engine.BuildRefineRequest(turns, q, gatherContext(cfg, historyQuery(turns, q)))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
@@ -183,7 +287,7 @@ func cmdSuggest(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	s, err := engine.Refine(ctx, p, turns, o.arg, gatherContext(cfg, historyQuery(turns, o.arg)))
+	s, err := engine.Refine(ctx, p, turns, q, gatherContext(cfg, historyQuery(turns, q)))
 	if err != nil {
 		return err
 	}
@@ -225,10 +329,19 @@ func cmdFix(args []string) error {
 	}
 	cmd := strings.TrimSpace(o.arg)
 	if cmd == "" {
-		return fmt.Errorf("no previous command to fix")
+		return usagef("no previous command to fix")
+	}
+	if !o.statusSet {
+		return usagef("missing --status (required, 1-255)")
 	}
 	if o.status == 0 {
-		return fmt.Errorf("the previous command succeeded (exit status 0), nothing to fix")
+		return usagef("the previous command succeeded (exit status 0), nothing to fix")
+	}
+	if o.status < 1 || o.status > 255 {
+		return usagef("invalid --status %d (must be 1-255)", o.status)
+	}
+	if n := utf8.RuneCountInString(cmd); n > engine.MaxExplainCmdLen {
+		return usagef("command too long to fix (%d characters, max %d)", n, engine.MaxExplainCmdLen)
 	}
 	if o.printRequest {
 		fmt.Print(engine.FixQuery(cmd, o.status))
@@ -239,9 +352,6 @@ func cmdFix(args []string) error {
 		return err
 	}
 	if o.dryRun {
-		if n := utf8.RuneCountInString(cmd); n > engine.MaxExplainCmdLen {
-			return fmt.Errorf("command too long to fix (%d characters, max %d)", n, engine.MaxExplainCmdLen)
-		}
 		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), gatherContext(cfg, ""))
 		return writeDryRun(os.Stdout, cfg, req, cfg.SendDirListing, o.format)
 	}
@@ -264,18 +374,18 @@ func cmdExplain(args []string) error {
 	if err != nil {
 		return err
 	}
+	c := strings.TrimSpace(o.arg)
+	if c == "" {
+		return usagef("empty command")
+	}
+	if n := utf8.RuneCountInString(c); n > engine.MaxExplainCmdLen {
+		return usagef("command too long to explain (%d characters, max %d)", n, engine.MaxExplainCmdLen)
+	}
 	cfg, err := config.Load(o.provider, o.model)
 	if err != nil {
 		return err
 	}
 	if o.dryRun {
-		c := strings.TrimSpace(o.arg)
-		if c == "" {
-			return fmt.Errorf("empty command")
-		}
-		if n := utf8.RuneCountInString(c); n > engine.MaxExplainCmdLen {
-			return fmt.Errorf("command too long to explain (%d characters, max %d)", n, engine.MaxExplainCmdLen)
-		}
 		req := engine.BuildExplainRequest(c, engine.GatherContext(false))
 		return writeDryRun(os.Stdout, cfg, req, false, o.format)
 	}
@@ -286,7 +396,7 @@ func cmdExplain(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
 
-	e, err := engine.Explain(ctx, p, o.arg, engine.GatherContext(false))
+	e, err := engine.Explain(ctx, p, c, engine.GatherContext(false))
 	if err != nil {
 		return err
 	}
@@ -366,11 +476,15 @@ func writeDryRun(w io.Writer, cfg config.Resolved, req provider.Request, sendDir
 	return err
 }
 
-func cmdProviders() {
-	cur := ""
-	if cfg, err := config.Load("", ""); err == nil {
-		cur = cfg.ProviderName
+func cmdProviders(args []string) error {
+	if len(args) != 0 {
+		return usagef("usage: nlsh providers")
 	}
+	cfg, err := config.Load("", "")
+	if err != nil {
+		return err
+	}
+	cur := cfg.ProviderName
 	for _, n := range provider.PresetNames() {
 		p := provider.Presets[n]
 		mark := " "
@@ -383,9 +497,21 @@ func cmdProviders() {
 		}
 		fmt.Printf("%s %-11s %-40s %s\n  %s\n", mark, n, p.Model, key, p.Description)
 	}
+	return nil
 }
 
-func cmdConfig() error {
+func cmdVersion(args []string) error {
+	if len(args) != 0 {
+		return usagef("usage: nlsh version")
+	}
+	fmt.Println(versionString())
+	return nil
+}
+
+func cmdConfig(args []string) error {
+	if len(args) != 0 {
+		return usagef("usage: nlsh config")
+	}
 	cfg, err := config.Load("", "")
 	if err != nil {
 		return err
@@ -404,9 +530,13 @@ func cmdConfig() error {
 
 func cmdLearn(args []string) error {
 	fs := flag.NewFlagSet("learn", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	request := fs.String("request", "", "the request the command was suggested for")
 	if err := fs.Parse(args); err != nil {
-		return err
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return usageError{err}
 	}
 	cmd := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if strings.TrimSpace(*request) == "" || cmd == "" {
