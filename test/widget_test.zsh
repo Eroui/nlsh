@@ -399,7 +399,22 @@ back "yank on a later prompt, then edit" $'\x15true\r' $'\x19' $'\x7f' $'\r'
 back "push-line, get-line, then edit" $'\x7f' $'\eq' $'\eg' $' ' $'\r'
 back "edit, clear another history line, come back" $'\x7f' $'\x10' $'\x15' $'\x0e' $'\r'
 back "delete by word, then yank and edit" $'\x7f' $'\x17\x17\x17\x17\x17\x17\x17\x17' $'\x19' $'\x7f' $'\r'
-back "explain and cancel after push-line" $'\eqtrue\r' $'\x18?' $'\e' $'\r'
+
+# The same when it is explained and cancelled in between. Keys sent before the
+# explanation is shown are thrown away, so wait for it.
+run_sync '_nlsh_held=()'
+zpty -n -w sh $'? wipe the build folder\r'
+expect "back: danger shown (explain and cancel)" '[DANGER]'
+zpty -n -w sh $'\eqtrue\r'; sleep 0.45
+zpty -n -w sh $'\x18?'
+expect "back: explanation shown" 'Recursively deletes files.'
+zpty -n -w sh $'\e'
+expect "back: explanation cancelled" 'cancelled'
+zpty -n -w sh $'\r'
+expect "back: explain and cancel after push-line still asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect "back: explain and cancel after push-line and n does not run it" 'nlsh: not run'
+zpty -n -w sh $'\x15\r'
 
 # 19i2. Held with Alt+A and confirmed, it runs once and asks again.
 zpty -n -w sh $'? wipe the build folder\r'
