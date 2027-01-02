@@ -93,34 +93,70 @@ func main() {
 	os.Exit(1)
 }
 
-func looksLikeCommand(s string) bool {
-	for _, c := range []string{"suggest", "explain", "fix", "learn", "history", "init", "providers", "config", "key", "version", "help"} {
-		if len(c) >= 3 && editDistance(strings.ToLower(s), c) <= 1 {
+var cmds = []string{"suggest", "explain", "fix", "learn", "history", "init", "providers", "config", "key", "version", "help"}
+
+// looksLikeCommand reports whether s is close to a known subcommand. Short
+// names are only fuzzy-matched for single-word invocations (or a direct
+// adjacent swap in multiword input) so ordinary prompts like "nix flake"
+// aren't mistaken for command typos.
+func looksLikeCommand(s string, singleWord bool) bool {
+	s = strings.ToLower(s)
+	for _, c := range cmds {
+		d := editDistance(s, c)
+		if len(c) <= 4 {
+			if singleWord && d <= 1 || !singleWord && isSwap(s, c) {
+				return true
+			}
+			continue
+		}
+		if d <= 1 {
 			return true
 		}
 	}
 	return false
 }
 
+// isSwap reports whether a and b differ by one adjacent transposition.
+func isSwap(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	i := 0
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	if i+1 >= len(a) {
+		return false
+	}
+	return a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
+}
+
+// editDistance is optimal string alignment distance, where an adjacent
+// transposition counts as one edit.
 func editDistance(a, b string) int {
-	prev := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
+	d := make([][]int, len(a)+1)
+	for i := range d {
+		d[i] = make([]int, len(b)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
 	}
 	for i := 1; i <= len(a); i++ {
-		cur := make([]int, len(b)+1)
-		cur[0] = i
 		for j := 1; j <= len(b); j++ {
 			cost := 1
 			if a[i-1] == b[j-1] {
 				cost = 0
 			}
-			cur[j] = min(cur[j-1]+1, prev[j]+1, prev[j-1]+cost)
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
 		}
-		prev = cur
 	}
-	return prev[len(b)]
+	return d[len(a)][len(b)]
 }
+
 func usage() {
 	fmt.Fprint(os.Stderr, `nlsh: plain English -> shell command
 
@@ -261,7 +297,7 @@ func cmdImplicitSuggest(args []string) error {
 	}
 	if !separatorUsed(args) {
 		words := strings.Fields(o.arg)
-		if len(words) > 0 && looksLikeCommand(words[0]) {
+		if len(words) > 0 && looksLikeCommand(words[0], len(words) == 1) {
 			return usagef("unknown command %q; use a subcommand or: nlsh suggest -- %s", words[0], strings.Join(words, " "))
 		}
 		if len(words) == 1 {

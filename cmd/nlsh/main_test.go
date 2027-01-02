@@ -353,11 +353,25 @@ func TestCommandArguments(t *testing.T) {
 }
 
 func TestTypoRouting(t *testing.T) {
-	if !looksLikeCommand("provider") || !looksLikeCommand("sugest") || !looksLikeCommand("keys") || !looksLikeCommand("fiz") {
-		t.Error("expected close subcommand typos to be detected")
+	for _, s := range []string{"provider", "sugest", "keys", "fiz", "inti", "expalin"} {
+		if !looksLikeCommand(s, true) {
+			t.Errorf("%q typo not detected as single word", s)
+		}
 	}
-	if looksLikeCommand("list") || looksLikeCommand("find") || looksLikeCommand("ls") {
-		t.Error("ordinary request words flagged as commands")
+	for _, s := range []string{"list", "find", "ls"} {
+		if looksLikeCommand(s, true) {
+			t.Errorf("ordinary word %q flagged as command", s)
+		}
+	}
+	for _, s := range []string{"nix", "helm", "unit"} {
+		if looksLikeCommand(s, false) {
+			t.Errorf("short command substitution %q flagged in multiword prompt", s)
+		}
+	}
+	for _, s := range []string{"inti", "expalin"} {
+		if !looksLikeCommand(s, false) {
+			t.Errorf("%q typo not detected in multiword prompt", s)
+		}
 	}
 }
 
@@ -432,9 +446,26 @@ func TestCLIExitCodesAndOutput(t *testing.T) {
 		t.Errorf("providers extra: code=%d stderr=%q", code, stderr)
 	}
 
-	_, stderr, code = runCLI(t, "keys", "foo")
+	_, stderr, code = runCLI(t, "--dry-run", "keys")
 	if code != 2 || !strings.Contains(stderr, "unknown command") {
-		t.Errorf("keys typo should be rejected as usage error: code=%d stderr=%q", code, stderr)
+		t.Errorf("single-word keys typo should be rejected as usage error: code=%d stderr=%q", code, stderr)
+	}
+	for _, args := range [][]string{
+		{"--dry-run", "nix", "flake", "check"},
+		{"--dry-run", "helm", "list", "releases"},
+		{"--dry-run", "unit", "test", "./..."},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 0 {
+			t.Errorf("ordinary multiword prompt %v rejected: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	for _, args := range [][]string{
+		{"--dry-run", "inti", "zsh"},
+		{"--dry-run", "expalin", "ls"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 2 || !strings.Contains(stderr, "unknown command") {
+			t.Errorf("multiword typo %v not rejected: code=%d stderr=%q", args, code, stderr)
+		}
 	}
 
 	if _, stderr, code = runCLI(t, "--dry-run", "list all files"); code != 0 {
