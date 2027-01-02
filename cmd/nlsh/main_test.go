@@ -326,6 +326,27 @@ func TestValidationBeforeProvider(t *testing.T) {
 	}
 }
 
+func TestUsageErrors(t *testing.T) {
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	o := runOpts{prevReqs: stringList{"x"}}
+	var ue usageError
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"history mismatch", func() error { _, err := o.history(); return err }()},
+		{"learn usage", cmdLearn([]string{"--", "ls"})},
+		{"history usage", cmdHistory([]string{"bogus"})},
+		{"key usage", cmdKey([]string{"bogus"})},
+		{"init usage", writeInit(&bytes.Buffer{}, []string{"bash"})},
+	} {
+		if !errors.As(tc.err, &ue) {
+			t.Errorf("%s: got %v, want usageError", tc.name, tc.err)
+		}
+	}
+}
+
 func TestCommandArguments(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("NLSH_CONFIG", filepath.Join(dir, "missing.json"))
@@ -482,5 +503,29 @@ func TestCLIExitCodesAndOutput(t *testing.T) {
 	}
 	if _, stderr, code = runCLI(t, "--dry-run", "--", "list"); code != 0 {
 		t.Errorf("-- should bypass implicit-request guard: code=%d stderr=%q", code, stderr)
+	}
+
+	for _, args := range [][]string{
+		{"providers", "--help"},
+		{"config", "--help"},
+		{"version", "--help"},
+		{"history", "--help"},
+		{"key", "set", "--help"},
+		{"init", "--help"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 0 || !strings.Contains(stderr, "Usage:") {
+			t.Errorf("%v help: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	for _, args := range [][]string{
+		{"learn"},
+		{"history", "bogus"},
+		{"key", "bogus"},
+		{"init", "bash"},
+		{"suggest", "--prev-request", "x", "--", "y"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 2 || strings.Count(stderr, "nlsh:") != 1 {
+			t.Errorf("%v usage error: code=%d stderr=%q", args, code, stderr)
+		}
 	}
 }
