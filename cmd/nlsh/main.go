@@ -585,7 +585,7 @@ func cmdProviders(args []string) error {
 	cfg, err := config.Load("", "")
 	cur := ""
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "nlsh: warning: config:", engine.SanitizeDisplay(err.Error(), 300))
+		fmt.Fprintln(os.Stderr, "nlsh: warning:", engine.SanitizeDisplay(err.Error(), 300))
 	} else {
 		cur = cfg.ProviderName
 	}
