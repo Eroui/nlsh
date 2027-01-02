@@ -118,7 +118,7 @@ func looksLikeCommand(s string, singleWord bool) bool {
 			}
 			continue
 		}
-		if d <= 1 {
+		if d <= 1 && (singleWord || s != c) {
 			return true
 		}
 	}

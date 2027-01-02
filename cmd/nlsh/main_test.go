@@ -431,6 +431,11 @@ func TestTypoRouting(t *testing.T) {
 			t.Errorf("%q typo not detected in multiword prompt", s)
 		}
 	}
+	for _, s := range []string{"suggest", "explain", "history"} {
+		if looksLikeCommand(s, false) {
+			t.Errorf("exact command %q flagged in multiword prompt", s)
+		}
+	}
 }
 
 func TestHelperProcess(t *testing.T) {
@@ -512,6 +517,8 @@ func TestCLIExitCodesAndOutput(t *testing.T) {
 		{"--dry-run", "nix", "flake", "check"},
 		{"--dry-run", "helm", "list", "releases"},
 		{"--dry-run", "unit", "test", "./..."},
+		{"--dry-run", "explain", "how", "grep", "works"},
+		{"--dry-run", "history", "of", "this", "repo"},
 	} {
 		if _, stderr, code = runCLI(t, args...); code != 0 {
 			t.Errorf("ordinary multiword prompt %v rejected: code=%d stderr=%q", args, code, stderr)
