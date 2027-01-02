@@ -105,6 +105,19 @@ func main() {
 
 var cmds = []string{"suggest", "explain", "fix", "learn", "history", "init", "providers", "config", "key", "version", "help"}
 
+func isSubcommand(s string) bool {
+	s = strings.ToLower(s)
+	if s == "s" || s == "e" {
+		return true
+	}
+	for _, c := range cmds {
+		if s == c {
+			return true
+		}
+	}
+	return false
+}
+
 // looksLikeCommand reports whether s is close to a known subcommand. Short
 // names are only fuzzy-matched for single-word invocations (or a direct
 // adjacent swap in multiword input) so ordinary prompts like "nix flake"
@@ -204,6 +217,8 @@ type runOpts struct {
 	statusSet bool
 	// separator records whether -- ended flag parsing.
 	separator bool
+	// argCount is the number of positional arguments after flag parsing.
+	argCount int
 	// printRequest prints the fix request text and exits (fix only).
 	printRequest bool
 }
@@ -284,6 +299,7 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 		return o, usagef("invalid --timeout %v (must be greater than 0)", o.timeout)
 	}
 	o.arg = strings.Join(fs.Args(), " ")
+	o.argCount = len(fs.Args())
 	return o, nil
 }
 
@@ -325,6 +341,9 @@ func cmdImplicitSuggest(args []string) error {
 	}
 	if !o.separator {
 		words := strings.Fields(o.arg)
+		if len(args) > o.argCount && o.argCount > 1 && len(words) > 0 && isSubcommand(words[0]) {
+			return usagef("put flags after the subcommand %q: nlsh %s [flags] ...", words[0], words[0])
+		}
 		if len(words) > 0 && looksLikeCommand(words[0], len(words) == 1) {
 			return usagef("unknown command %q; use a subcommand or: nlsh suggest -- %s", words[0], strings.Join(words, " "))
 		}

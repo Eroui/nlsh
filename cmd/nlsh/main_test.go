@@ -546,11 +546,20 @@ func TestCLIExitCodesAndOutput(t *testing.T) {
 		{"--dry-run", "nix", "flake", "check"},
 		{"--dry-run", "helm", "list", "releases"},
 		{"--dry-run", "unit", "test", "./..."},
-		{"--dry-run", "explain", "how", "grep", "works"},
-		{"--dry-run", "history", "of", "this", "repo"},
+		{"--dry-run", "explain how grep works"},
+		{"--dry-run", "history of this repo"},
 	} {
 		if _, stderr, code = runCLI(t, args...); code != 0 {
 			t.Errorf("ordinary multiword prompt %v rejected: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	for _, args := range [][]string{
+		{"--dry-run", "explain", "how", "grep", "works"},
+		{"--provider", "groq", "--dry-run", "explain", "rm -rf ./build"},
+		{"--provider", "ollama", "--dry-run", "init", "zsh"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 2 || !strings.Contains(stderr, "put flags after the subcommand") {
+			t.Errorf("flag-first subcommand %v: code=%d stderr=%q", args, code, stderr)
 		}
 	}
 	for _, args := range [][]string{
