@@ -295,6 +295,15 @@ func TestParseRunFlagsStrictness(t *testing.T) {
 	if _, err := parseRunFlags("explain", []string{"ls", "-la"}); err == nil || !strings.Contains(err.Error(), "after the command") {
 		t.Errorf("explain trailing flag wording: got %v", err)
 	}
+	if _, err := parseRunFlags("suggest", []string{"foo", "--", "-bar"}); err == nil || !strings.Contains(err.Error(), "-- must come before the request") {
+		t.Errorf("late -- wording: got %v", err)
+	}
+	if _, err := parseRunFlags("explain", []string{"ls", "--", "-la"}); err == nil || !strings.Contains(err.Error(), "-- must come before the command") {
+		t.Errorf("late -- explain wording: got %v", err)
+	}
+	if err := cmdLearn([]string{"--request", "x", "echo", "hi", "--", "-n"}); err == nil || !strings.Contains(err.Error(), "-- must come before the command") {
+		t.Errorf("late -- learn wording: got %v", err)
+	}
 	if err := cmdLearn([]string{"--request", "--", "echo", "hi", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
 		t.Errorf("learn trailing flag with -- as request value: got %v", err)
 	}

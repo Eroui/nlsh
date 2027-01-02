@@ -263,6 +263,9 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 			noun = "command"
 		}
 		for _, a := range fs.Args() {
+			if a == "--" {
+				return o, usagef("-- must come before the %s; it only ends flag parsing before positional arguments", noun)
+			}
 			if len(a) > 1 && strings.HasPrefix(a, "-") {
 				return o, usagef("flag-like argument %q after the %s; put flags before the %s or use --", a, noun, noun)
 			}
@@ -624,6 +627,9 @@ func cmdLearn(args []string) error {
 	}
 	if !separatorUsed(fs, args) {
 		for _, a := range fs.Args() {
+			if a == "--" {
+				return usagef("-- must come before the command; it only ends flag parsing before positional arguments")
+			}
 			if len(a) > 1 && strings.HasPrefix(a, "-") {
 				return usagef("flag-like argument %q after the command; put flags before the command or use --", a)
 			}
