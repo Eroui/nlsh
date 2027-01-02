@@ -304,6 +304,10 @@ func TestParseRunFlagsStrictness(t *testing.T) {
 }
 
 func TestFixStatusValidation(t *testing.T) {
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_PROVIDER", "")
+	t.Setenv("NLSH_API_KEY", "")
 	for _, args := range [][]string{
 		{"--", "ls"},
 		{"--status", "256", "--", "ls"},
@@ -344,11 +348,14 @@ func TestValidationBeforeProvider(t *testing.T) {
 	t.Setenv("NLSH_NO_KEYCHAIN", "1")
 	t.Setenv("NLSH_API_KEY", "")
 	t.Setenv("GROQ_API_KEY", "")
-	if err := cmdSuggest([]string{"--provider", "groq", "--dry-run", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty request") {
+	if err := cmdSuggest([]string{"--provider", "groq", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty request") {
 		t.Errorf("empty suggest: got %v", err)
 	}
-	if err := cmdExplain([]string{"--provider", "groq", "--dry-run", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty command") {
+	if err := cmdExplain([]string{"--provider", "groq", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty command") {
 		t.Errorf("empty explain: got %v", err)
+	}
+	if err := cmdFix([]string{"--provider", "groq", "--status", "1", "--", " "}); err == nil || !strings.Contains(err.Error(), "no previous command") {
+		t.Errorf("empty fix: got %v", err)
 	}
 	long := strings.Repeat("x", engine.MaxExplainCmdLen+1)
 	if err := cmdExplain([]string{"--provider", "groq", "--", long}); err == nil || !strings.Contains(err.Error(), "too long") {
