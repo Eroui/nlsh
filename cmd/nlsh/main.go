@@ -280,6 +280,9 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 	if o.dryRun && o.format == "zsh" {
 		return o, usagef("--format=zsh is not supported with --dry-run")
 	}
+	if o.timeout <= 0 {
+		return o, usagef("invalid --timeout %v (must be greater than 0)", o.timeout)
+	}
 	o.arg = strings.Join(fs.Args(), " ")
 	return o, nil
 }

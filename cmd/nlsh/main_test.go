@@ -285,6 +285,13 @@ func TestParseRunFlagsStrictness(t *testing.T) {
 	if _, err := parseRunFlags("suggest", []string{"--dry-run", "--format=zsh", "--", "x"}); err == nil {
 		t.Error("dry-run with zsh format accepted")
 	}
+	for _, timeout := range []string{"0s", "-1s"} {
+		if _, err := parseRunFlags("suggest", []string{"--timeout", timeout, "--dry-run", "--", "x"}); err == nil || !strings.Contains(err.Error(), "--timeout") {
+			t.Errorf("non-positive --timeout %s: got %v", timeout, err)
+		} else if !errors.As(err, &ue) {
+			t.Errorf("non-positive --timeout %s should be usage error: got %v", timeout, err)
+		}
+	}
 	if _, err := parseRunFlags("suggest", []string{"--format=zsh", "--", "x"}); err != nil {
 		t.Errorf("zsh format rejected outside dry-run: %v", err)
 	}
