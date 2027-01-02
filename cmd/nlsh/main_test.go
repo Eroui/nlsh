@@ -436,4 +436,20 @@ func TestCLIExitCodesAndOutput(t *testing.T) {
 	if code != 2 || !strings.Contains(stderr, "unknown command") {
 		t.Errorf("keys typo should be rejected as usage error: code=%d stderr=%q", code, stderr)
 	}
+
+	if _, stderr, code = runCLI(t, "--dry-run", "list all files"); code != 0 {
+		t.Errorf("quoted multiword prompt rejected: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "list"); code != 2 || !strings.Contains(stderr, "single-word") {
+		t.Errorf("single-word prompt: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "--provider", "ollama", "keys"); code != 2 || !strings.Contains(stderr, "unknown command") {
+		t.Errorf("flag-first keys typo: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "--format=json", "providers"); code != 2 || !strings.Contains(stderr, "unknown command") {
+		t.Errorf("flag-first providers typo: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "--", "list"); code != 0 {
+		t.Errorf("-- should bypass implicit-request guard: code=%d stderr=%q", code, stderr)
+	}
 }

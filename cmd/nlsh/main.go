@@ -76,16 +76,7 @@ func main() {
 	case "-h", "--help", "help":
 		usage()
 	default:
-		// Allow `nlsh list files` as a shortcut for suggest, but don't let a
-		// likely subcommand typo or a single ambiguous word reach the provider.
-		rest := os.Args[1:]
-		if looksLikeCommand(rest[0]) {
-			err = usagef("unknown command %q; use a subcommand or: nlsh suggest -- %s", rest[0], strings.Join(rest, " "))
-		} else if len(rest) == 1 && !strings.HasPrefix(rest[0], "-") {
-			err = usagef("single-word request needs explicit suggest: nlsh suggest -- %s", rest[0])
-		} else {
-			err = cmdSuggest(rest)
-		}
+		err = cmdImplicitSuggest(os.Args[1:])
 	}
 	if err == nil {
 		return
@@ -259,11 +250,36 @@ func separatorUsed(args []string) bool {
 	}
 	return false
 }
+
+// cmdImplicitSuggest handles top-level input that wasn't an explicit
+// subcommand. It parses flags first so quoted multiword prompts and flag-first
+// invocations are judged by the actual request text, not the raw argument count.
+func cmdImplicitSuggest(args []string) error {
+	o, err := parseRunFlags("suggest", args)
+	if err != nil {
+		return err
+	}
+	if !separatorUsed(args) {
+		words := strings.Fields(o.arg)
+		if len(words) > 0 && looksLikeCommand(words[0]) {
+			return usagef("unknown command %q; use a subcommand or: nlsh suggest -- %s", words[0], strings.Join(words, " "))
+		}
+		if len(words) == 1 {
+			return usagef("single-word request needs explicit suggest: nlsh suggest -- %s", words[0])
+		}
+	}
+	return runSuggest(o)
+}
+
 func cmdSuggest(args []string) error {
 	o, err := parseRunFlags("suggest", args)
 	if err != nil {
 		return err
 	}
+	return runSuggest(o)
+}
+
+func runSuggest(o runOpts) error {
 	turns, err := o.history()
 	if err != nil {
 		return err
