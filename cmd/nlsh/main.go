@@ -416,13 +416,13 @@ func cmdFix(args []string) error {
 	if n := utf8.RuneCountInString(cmd); n > engine.MaxExplainCmdLen {
 		return usagef("command too long to fix (%d characters, max %d)", n, engine.MaxExplainCmdLen)
 	}
-	if o.printRequest {
-		fmt.Print(engine.FixQuery(cmd, o.status))
-		return nil
-	}
 	cfg, err := config.Load(o.provider, o.model)
 	if err != nil {
 		return err
+	}
+	if o.printRequest {
+		fmt.Print(engine.FixQuery(cmd, o.status))
+		return nil
 	}
 	if o.dryRun {
 		req := engine.BuildRequest(engine.FixQuery(cmd, o.status), gatherContext(cfg, ""))

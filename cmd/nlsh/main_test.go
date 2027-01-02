@@ -322,6 +322,23 @@ func TestFixStatusValidation(t *testing.T) {
 	}
 }
 
+func TestFixPrintRequestLoadsConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_CONFIG", filepath.Join(dir, "missing.json"))
+	if err := cmdFix([]string{"--status", "1", "--print-request", "--provider", "bogus", "--", "ls"}); err == nil || !strings.Contains(err.Error(), "unknown provider") {
+		t.Errorf("print-request ignored invalid provider: %v", err)
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NLSH_CONFIG", bad)
+	if err := cmdFix([]string{"--status", "1", "--print-request", "--", "ls"}); err == nil {
+		t.Error("print-request ignored malformed config")
+	}
+}
+
 func TestValidationBeforeProvider(t *testing.T) {
 	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	t.Setenv("NLSH_NO_KEYCHAIN", "1")
