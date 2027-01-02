@@ -405,8 +405,8 @@ func TestCommandArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("NLSH_CONFIG", bad)
-	if err := cmdProviders(nil); err == nil {
-		t.Error("providers ignored malformed config")
+	if err := cmdProviders(nil); err != nil {
+		t.Errorf("providers failed on malformed config: %v", err)
 	}
 }
 

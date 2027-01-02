@@ -557,10 +557,12 @@ func cmdProviders(args []string) error {
 		return usagef("usage: nlsh providers")
 	}
 	cfg, err := config.Load("", "")
+	cur := ""
 	if err != nil {
-		return err
+		fmt.Fprintln(os.Stderr, "nlsh: warning: config:", engine.SanitizeDisplay(err.Error(), 300))
+	} else {
+		cur = cfg.ProviderName
 	}
-	cur := cfg.ProviderName
 	for _, n := range provider.PresetNames() {
 		p := provider.Presets[n]
 		mark := " "
