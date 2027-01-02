@@ -3,6 +3,7 @@
 # binary against a fake model server. Run: zsh test/widget_test.zsh
 emulate -L zsh
 zmodload zsh/zpty
+typeset -F SECONDS   # so waits of less than a second are exact
 root=${0:A:h:h}
 port=$(( 20000 + RANDOM % 20000 ))
 tmpdir=$(mktemp -d)
@@ -160,6 +161,7 @@ expect "stderr noise does not mask danger" '[DANGER]'
 zpty -n -w sh $'\r'
 expect "stderr noise still requires y" 'Run this command? [y/N]'
 zpty -n -w sh 'n'
+expect "stderr noise: n does not run it" 'not run'
 zpty -n -w sh $'\e'; sleep 0.8
 zpty -n -w sh $'\x15\r'
 
@@ -364,6 +366,157 @@ if grep -qE 'WIPED|FIXED_|FIX_REFINED' $NLSH_HISTORY_FILE 2>/dev/null; then prin
 else print "ok   - learn: danger and fix suggestions not logged"; fi
 if [[ $(stat -c %a $NLSH_HISTORY_FILE 2>/dev/null || stat -f %Lp $NLSH_HISTORY_FILE) == 600 ]]; then print "ok   - learn: history file is private (600)"
 else print "FAIL - learn: history file is private (600)"; (( fails++ )); fi
+
+# 19i. A danger suggestion that comes back after leaving the line still needs
+#      Enter + y. Each case ends on an empty line.
+back() {  # back <label> <keys>...: clear the line, bring it back, Enter
+  run_sync '_nlsh_held=()'   # so an earlier case can't make this one pass
+  zpty -n -w sh $'? wipe the build folder\r'
+  expect "back: danger shown ($1)" '[DANGER]'
+  local keys
+  for keys in "${@[2,-1]}"; do zpty -n -w sh $keys; sleep 0.45; done
+  expect "back: $1 still asks for y" 'Run this command? [y/N]'
+  zpty -n -w sh 'n'
+  # Wait for the answer to be handled: keys sent right behind it belong to it.
+  expect "back: $1 and n does not run it" 'nlsh: not run'
+  zpty -n -w sh $'\x15\r'
+}
+back "Ctrl+U then undo" $'\x15\x1f\r'
+back "Ctrl+U then yank" $'\x15\x19\r'
+back "edit, Ctrl+U then yank" $' --\x15\x19\r'
+back "Ctrl+U, undo then edit" $'\x15\x1f --\r'
+back "history up and down" $'\x10\x0e\r'
+back "Ctrl+O (accept-line-and-down-history)" $'\x0f'
+back "Alt+A (accept-and-hold)" $'\ea'
+back "yank on a later prompt" $'\x15true\r\x19\r'
+back "push-line" $'\x15\x19\eqtrue\r' $'\r'
+back "edit then push-line" $' --\eqtrue\r' $'\r'
+back "delete a character, then push-line" $'\x7f\eqtrue\r' $'\r'
+back "push-line, then delete a character" $'\eqtrue\r' $'\x7f' $'\r'
+back "delete, push-line, then add a space" $'\x7f\eqtrue\r' $' ' $'\r'
+back "push-line, then edit the start" $'\eqtrue\r' $'\x01\x04\x04rm' $'\r'
+back "yank on a later prompt, then edit" $'\x15true\r' $'\x19' $'\x7f' $'\r'
+back "push-line, get-line, then edit" $'\x7f' $'\eq' $'\eg' $' ' $'\r'
+back "edit, clear another history line, come back" $'\x7f' $'\x10' $'\x15' $'\x0e' $'\r'
+back "delete by word, then yank and edit" $'\x7f' $'\x17\x17\x17\x17\x17\x17\x17\x17' $'\x19' $'\x7f' $'\r'
+
+# The same when it is explained and cancelled in between. Keys sent before the
+# explanation is shown are thrown away, so wait for it.
+run_sync '_nlsh_held=()'
+zpty -n -w sh $'? wipe the build folder\r'
+expect "back: danger shown (explain and cancel)" '[DANGER]'
+zpty -n -w sh $'\eqtrue\r'; sleep 0.45
+zpty -n -w sh $'\x18?'
+expect "back: explanation shown" 'Recursively deletes files.'
+zpty -n -w sh $'\e'
+expect "back: explanation cancelled" 'cancelled'
+zpty -n -w sh $'\r'
+expect "back: explain and cancel after push-line still asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect "back: explain and cancel after push-line and n does not run it" 'nlsh: not run'
+zpty -n -w sh $'\x15\r'
+
+# 19i2. Held with Alt+A and confirmed, it runs once and asks again.
+zpty -n -w sh $'? wipe the build folder\r'
+expect "hold: danger shown" '[DANGER]'
+zpty -n -w sh $'\ea'
+expect "hold: asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'y'
+expect "hold: y runs it" 'WIPED_42'
+sleep 0.3; zpty -n -w sh $'\r'
+expect "hold: the held line asks again" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect "hold: n does not run it" 'not run'
+zpty -n -w sh $'\x15\r'
+
+# 19i3. Once confirmed, a line from history is the user's own.
+zpty -n -w sh $'? wipe the build folder\r'
+expect "confirmed: danger shown" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "confirmed: asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'y'
+expect "confirmed: runs" 'WIPED_42'
+sleep 0.3; zpty -n -w sh $'\x10\r'
+expect "confirmed: runs from history without asking" 'WIPED_42'
+
+# 19i4. Only a lone "y" confirms, and the rest of a longer key
+#       sequence is not left on the command line.
+zpty -n -w sh $'? wipe the build folder\r'
+expect "answer: danger shown" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "answer: asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'yank'
+expect "answer: a word starting with y does not confirm" 'not run'
+zpty -n -w sh $'\x15\r'
+zpty -n -w sh $'? wipe the build folder\r'
+expect "answer: danger shown again" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "answer: asks for y again" 'Run this command? [y/N]'
+zpty -n -w sh $'\e[Dyes'
+expect "answer: an arrow key does not confirm" 'not run'
+zpty -n -w sh $'\x15echo CLEAN_$((40+2))_\r'
+expect "answer: no leftover keys on the next line" 'CLEAN_42_'$'\r'
+
+# 19i5. What was learned: not a command only the model rated dangerous, and
+#       not a history line picked while a suggestion was shown.
+zpty -n -w sh $'? rated danger\r'
+expect "learn: model-rated danger shown" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "learn: model-rated danger asks" 'Run this command? [y/N]'
+zpty -n -w sh 'y'
+expect "learn: model-rated danger runs" 'RATED_42'
+zpty -n -w sh $'echo FROM_HISTORY_$((40+2))\r'
+expect "learn: history line ran" 'FROM_HISTORY_42'
+zpty -n -w sh $'? print a marker\r'
+expect "learn: suggestion shown before history" 'NLSH_$((40+2))'
+zpty -n -w sh $'\x10\r'
+expect "learn: history line runs over a suggestion" 'FROM_HISTORY_42'
+sleep 0.5
+if grep -qE 'RATED|FROM_HISTORY' $NLSH_HISTORY_FILE 2>/dev/null; then print "FAIL - learn: danger and history lines not logged"; (( fails++ ))
+else print "ok   - learn: danger and history lines not logged"; fi
+
+# 19i6. Aliases and functions named like the builtins the widget uses don't
+#       get in the way of the confirmation, whenever they are defined.
+run_sync 'read() { REPLY=y; key=y; return 0 }; whence() { return 1 }; mktemp() { return 1 }'
+zpty -n -w sh $'? wipe the build folder\r'
+expect "shadowed: danger shown" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "shadowed: asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect "shadowed: n does not run it" 'not run'
+zpty -n -w sh $'\x15\r'
+run_sync 'unfunction read whence mktemp'
+cat > $tmpdir/aliases.zsh <<'EOF'
+alias read='true' whence='false' mktemp='false' rm='false'
+alias -g y='n' yes='no'
+EOF
+run_sync "source $tmpdir/aliases.zsh; source $root/shell/nlsh.zsh; unalias -m '*'"
+zpty -n -w sh $'? wipe the build folder\r'
+expect "aliased: danger shown" '[DANGER]'
+zpty -n -w sh $'\r'
+expect "aliased: asks for y" 'Run this command? [y/N]'
+zpty -n -w sh 'n'
+expect "aliased: n does not run it" 'not run'
+zpty -n -w sh $'\r'
+expect "aliased: asks again" 'Run this command? [y/N]'
+zpty -n -w sh 'y'
+expect "aliased: y runs it" 'WIPED_42'
+
+# 19i7. A short suggestion that happens to be part of another line doesn't
+#       make that line count as the suggestion.
+zpty -n -w sh $'echo snapshot_$((40+2))\r'
+expect "short: history line ran" 'snapshot_42'
+zpty -n -w sh $'? short one\r'
+expect "short: suggestion shown" 'Short.'
+zpty -n -w sh $'\x10'; sleep 0.3; zpty -n -w sh $'\r'
+expect "short: history line runs" 'snapshot_42'
+zpty -n -w sh $'? short one\r'
+expect "short: suggestion shown again" 'Short.'
+zpty -n -w sh $'\x15'; sleep 0.3; zpty -n -w sh $'echo apse_$((40+2))\r'
+expect "short: hand-typed line runs" 'apse_42'
+sleep 0.5
+if grep -qE 'snapshot|apse' $NLSH_HISTORY_FILE 2>/dev/null; then print "FAIL - short: unrelated lines not logged"; (( fails++ ))
+else print "ok   - short: unrelated lines not logged"; fi
 
 # 20. Malformed explain outputs from NLSH_BIN fail closed without executing.
 run_sync "NLSH_BIN=$tmpdir/explain_one_field.sh"
