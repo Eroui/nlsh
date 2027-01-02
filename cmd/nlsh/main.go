@@ -201,6 +201,8 @@ type runOpts struct {
 	status   int        // exit status of the failed command (fix only)
 	// statusSet records whether --status was explicitly given.
 	statusSet bool
+	// separator records whether -- ended flag parsing.
+	separator bool
 	// printRequest prints the fix request text and exits (fix only).
 	printRequest bool
 }
@@ -254,10 +256,15 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 			o.statusSet = true
 		}
 	})
-	if !separatorUsed(args) {
+	o.separator = separatorUsed(fs, args)
+	if !o.separator {
+		noun := "request"
+		if name == "explain" || name == "fix" {
+			noun = "command"
+		}
 		for _, a := range fs.Args() {
 			if len(a) > 1 && strings.HasPrefix(a, "-") {
-				return o, usagef("flag-like argument %q after the request; put flags before the request or use --", a)
+				return o, usagef("flag-like argument %q after the %s; put flags before the %s or use --", a, noun, noun)
 			}
 		}
 	}
@@ -273,25 +280,30 @@ func parseRunFlags(name string, args []string) (runOpts, error) {
 	return o, nil
 }
 
-// separatorUsed reports whether -- appears before the first positional
-// argument, i.e. was consumed by flag parsing as the end-of-flags marker.
-func separatorUsed(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
+// separatorUsed reports whether -- was consumed by flag parsing as the
+// end-of-flags marker, ignoring -- when it is a flag's value.
+func separatorUsed(fs *flag.FlagSet, args []string) bool {
+	consumed := args[:len(args)-len(fs.Args())]
+	for i := 0; i < len(consumed); i++ {
+		a := consumed[i]
 		if a == "--" {
 			return true
 		}
 		if a == "-" || !strings.HasPrefix(a, "-") {
-			return false
+			continue
 		}
 		name := strings.TrimLeft(a, "-")
 		if strings.Contains(name, "=") {
 			continue
 		}
-		switch name {
-		case "provider", "model", "format", "timeout", "prev-request", "prev-command", "status":
-			i++
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
 		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue
+		}
+		i++
 	}
 	return false
 }
@@ -304,7 +316,7 @@ func cmdImplicitSuggest(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !separatorUsed(args) {
+	if !o.separator {
 		words := strings.Fields(o.arg)
 		if len(words) > 0 && looksLikeCommand(words[0], len(words) == 1) {
 			return usagef("unknown command %q; use a subcommand or: nlsh suggest -- %s", words[0], strings.Join(words, " "))
@@ -607,6 +619,13 @@ func cmdLearn(args []string) error {
 			return err
 		}
 		return usageError{err}
+	}
+	if !separatorUsed(fs, args) {
+		for _, a := range fs.Args() {
+			if len(a) > 1 && strings.HasPrefix(a, "-") {
+				return usagef("flag-like argument %q after the command; put flags before the command or use --", a)
+			}
+		}
 	}
 	cmd := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if strings.TrimSpace(*request) == "" || cmd == "" {

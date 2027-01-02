@@ -288,6 +288,19 @@ func TestParseRunFlagsStrictness(t *testing.T) {
 	if _, err := parseRunFlags("suggest", []string{"--format=zsh", "--", "x"}); err != nil {
 		t.Errorf("zsh format rejected outside dry-run: %v", err)
 	}
+	o, err = parseRunFlags("suggest", []string{"--prev-request", "--", "--prev-command", "ls", "--", "x"})
+	if err != nil || o.arg != "x" || !o.separator {
+		t.Errorf("-- as flag value should not count as separator: o=%+v err=%v", o, err)
+	}
+	if _, err := parseRunFlags("explain", []string{"ls", "-la"}); err == nil || !strings.Contains(err.Error(), "after the command") {
+		t.Errorf("explain trailing flag wording: got %v", err)
+	}
+	if err := cmdLearn([]string{"--request", "--", "echo", "hi", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
+		t.Errorf("learn trailing flag with -- as request value: got %v", err)
+	}
+	if err := cmdLearn([]string{"--request", "x", "echo", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
+		t.Errorf("learn trailing flag: got %v", err)
+	}
 }
 
 func TestFixStatusValidation(t *testing.T) {
