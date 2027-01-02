@@ -11,6 +11,7 @@ import (
 
 	"github.com/Eroui/nlsh/internal/config"
 	"github.com/Eroui/nlsh/internal/engine"
+	"github.com/Eroui/nlsh/internal/history"
 )
 
 func TestWriteDryRun(t *testing.T) {
@@ -138,6 +139,30 @@ func TestParseRunFlagsFixStatus(t *testing.T) {
 	}
 }
 
+func TestRelevantExamples(t *testing.T) {
+	entries := []history.Entry{
+		{Request: "clean build output", Command: "rm -rf ./build"}, // logged by hand or an old version
+		{Request: "remove docker images", Command: "docker rmi old"},
+		{Request: "count docker images", Command: "docker images | wc -l"},
+	}
+	cmds := func(query string) string {
+		var out []string
+		for _, e := range relevantExamples(entries, query) {
+			out = append(out, e.Command)
+		}
+		return strings.Join(out, ", ")
+	}
+	for query, want := range map[string]string{
+		"clean build output":   "",
+		"list docker images":   "docker images | wc -l",
+		"remove docker images": "docker rmi old, docker images | wc -l",
+	} {
+		if got := cmds(query); got != want {
+			t.Errorf("examples for %q = %q, want %q", query, got, want)
+		}
+	}
+}
+
 func TestLearnAndHistory(t *testing.T) {
 	dir := t.TempDir()
 	hist := filepath.Join(dir, "history.jsonl")
@@ -153,6 +178,12 @@ func TestLearnAndHistory(t *testing.T) {
 	if err := cmdLearn([]string{"--request", "clean up", "--", "rm -rf ./build"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := cmdLearn([]string{"--request", "model says no", "--risk", " Danger", "--", "echo rated"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdLearn([]string{"--request", "x", "--risk", "bogus", "--", "ls"}); err == nil {
+		t.Error("unknown --risk was accepted")
+	}
 	if err := cmdLearn([]string{"--request", "call api", "--", "curl -H 'Authorization: Bearer s3cret' x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +191,7 @@ func TestLearnAndHistory(t *testing.T) {
 		t.Error("learn without --request was accepted")
 	}
 	b, _ := os.ReadFile(hist)
-	if !strings.Contains(string(b), "fd -e go") || strings.Contains(string(b), "rm -rf") || strings.Contains(string(b), "s3cret") {
+	if !strings.Contains(string(b), "fd -e go") || strings.Contains(string(b), "rm -rf") || strings.Contains(string(b), "echo rated") || strings.Contains(string(b), "s3cret") {
 		t.Errorf("history file:\n%s", b)
 	}
 
