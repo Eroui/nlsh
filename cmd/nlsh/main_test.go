@@ -405,6 +405,7 @@ func TestUsageErrors(t *testing.T) {
 		{"learn usage", cmdLearn([]string{"--", "ls"})},
 		{"history usage", cmdHistory([]string{"bogus"})},
 		{"key usage", cmdKey([]string{"bogus"})},
+		{"key flag-like provider", cmdKey([]string{"set", "--bogus"})},
 		{"init usage", writeInit(&bytes.Buffer{}, []string{"bash"})},
 	} {
 		if !errors.As(tc.err, &ue) {

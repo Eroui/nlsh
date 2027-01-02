@@ -710,7 +710,7 @@ func cmdKey(args []string) error {
 	if hasHelpArg(args) {
 		return flag.ErrHelp
 	}
-	if len(args) != 2 || (args[0] != "set" && args[0] != "delete") {
+	if len(args) != 2 || (args[0] != "set" && args[0] != "delete") || strings.HasPrefix(args[1], "-") {
 		return usagef("usage: nlsh key set|delete <provider>")
 	}
 	var c *exec.Cmd
