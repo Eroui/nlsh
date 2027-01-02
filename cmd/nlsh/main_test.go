@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -288,5 +290,356 @@ func TestVersionString(t *testing.T) {
 	version, commit, date = "0.1.0", "abc1234", "2026-12-04T21:00:00Z"
 	if got, want := versionString(), "nlsh 0.1.0 (abc1234, 2026-12-04T21:00:00Z)"; got != want {
 		t.Errorf("versionString() = %q, want %q", got, want)
+	}
+}
+
+func TestParseRunFlagsStrictness(t *testing.T) {
+	if _, err := parseRunFlags("suggest", []string{"list", "files", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
+		t.Errorf("trailing --dry-run without --: got %v", err)
+	}
+	o, err := parseRunFlags("suggest", []string{"--dry-run", "--", "list", "--color"})
+	if err != nil {
+		t.Errorf("-- separator should allow flag-like request text: %v", err)
+	} else if o.arg != "list --color" || !o.dryRun {
+		t.Errorf("got arg=%q dryRun=%v", o.arg, o.dryRun)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--help"}); !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("--help: got %v, want flag.ErrHelp", err)
+	}
+	var ue usageError
+	if _, err := parseRunFlags("suggest", []string{"--bogus"}); !errors.As(err, &ue) {
+		t.Errorf("unknown flag should be a usage error, got %v", err)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--format", "yaml", "--", "x"}); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Errorf("yaml format: got %v", err)
+	}
+	if _, err := parseRunFlags("suggest", []string{"--dry-run", "--format=zsh", "--", "x"}); err == nil {
+		t.Error("dry-run with zsh format accepted")
+	}
+	for _, timeout := range []string{"0s", "-1s"} {
+		if _, err := parseRunFlags("suggest", []string{"--timeout", timeout, "--dry-run", "--", "x"}); err == nil || !strings.Contains(err.Error(), "--timeout") {
+			t.Errorf("non-positive --timeout %s: got %v", timeout, err)
+		} else if !errors.As(err, &ue) {
+			t.Errorf("non-positive --timeout %s should be usage error: got %v", timeout, err)
+		}
+	}
+	if _, err := parseRunFlags("suggest", []string{"--format=zsh", "--", "x"}); err != nil {
+		t.Errorf("zsh format rejected outside dry-run: %v", err)
+	}
+	o, err = parseRunFlags("suggest", []string{"--prev-request", "--", "--prev-command", "ls", "--", "x"})
+	if err != nil || o.arg != "x" || !o.separator {
+		t.Errorf("-- as flag value should not count as separator: o=%+v err=%v", o, err)
+	}
+	if _, err := parseRunFlags("explain", []string{"ls", "-la"}); err == nil || !strings.Contains(err.Error(), "after the command") {
+		t.Errorf("explain trailing flag wording: got %v", err)
+	}
+	if _, err := parseRunFlags("suggest", []string{"foo", "--", "-bar"}); err == nil || !strings.Contains(err.Error(), "-- must come before the request") {
+		t.Errorf("late -- wording: got %v", err)
+	}
+	if _, err := parseRunFlags("explain", []string{"ls", "--", "-la"}); err == nil || !strings.Contains(err.Error(), "-- must come before the command") {
+		t.Errorf("late -- explain wording: got %v", err)
+	}
+	if err := cmdLearn([]string{"--request", "x", "echo", "hi", "--", "-n"}); err == nil || !strings.Contains(err.Error(), "-- must come before the command") {
+		t.Errorf("late -- learn wording: got %v", err)
+	}
+	if err := cmdLearn([]string{"--request", "--", "echo", "hi", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
+		t.Errorf("learn trailing flag with -- as request value: got %v", err)
+	}
+	if err := cmdLearn([]string{"--request", "x", "echo", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "flag-like") {
+		t.Errorf("learn trailing flag: got %v", err)
+	}
+}
+
+func TestFixStatusValidation(t *testing.T) {
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_PROVIDER", "")
+	t.Setenv("NLSH_API_KEY", "")
+	for _, args := range [][]string{
+		{"--", "ls"},
+		{"--status", "256", "--", "ls"},
+		{"--status", "-1", "--", "ls"},
+	} {
+		if err := cmdFix(args); err == nil {
+			t.Errorf("cmdFix(%v) accepted invalid status", args)
+		}
+	}
+	if err := cmdFix([]string{"--status", "255", "--print-request", "--", "ls"}); err != nil {
+		t.Errorf("valid --status 255 rejected: %v", err)
+	}
+	long := strings.Repeat("x", engine.MaxExplainCmdLen+1)
+	if err := cmdFix([]string{"--status", "1", "--print-request", "--", long}); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("overlong --print-request: got %v", err)
+	}
+}
+
+func TestFixPrintRequestLoadsConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_CONFIG", filepath.Join(dir, "missing.json"))
+	if err := cmdFix([]string{"--status", "1", "--print-request", "--provider", "bogus", "--", "ls"}); err == nil || !strings.Contains(err.Error(), "unknown provider") {
+		t.Errorf("print-request ignored invalid provider: %v", err)
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NLSH_CONFIG", bad)
+	if err := cmdFix([]string{"--status", "1", "--print-request", "--", "ls"}); err == nil {
+		t.Error("print-request ignored malformed config")
+	}
+}
+
+func TestValidationBeforeProvider(t *testing.T) {
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
+	if err := cmdSuggest([]string{"--provider", "groq", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty request") {
+		t.Errorf("empty suggest: got %v", err)
+	}
+	if err := cmdExplain([]string{"--provider", "groq", "--", " "}); err == nil || !strings.Contains(err.Error(), "empty command") {
+		t.Errorf("empty explain: got %v", err)
+	}
+	if err := cmdFix([]string{"--provider", "groq", "--status", "1", "--", " "}); err == nil || !strings.Contains(err.Error(), "no previous command") {
+		t.Errorf("empty fix: got %v", err)
+	}
+	long := strings.Repeat("x", engine.MaxExplainCmdLen+1)
+	if err := cmdExplain([]string{"--provider", "groq", "--", long}); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("overlong explain live: got %v", err)
+	}
+}
+
+func TestHasHelpArg(t *testing.T) {
+	for _, a := range []string{"-h", "--h", "-help", "--help"} {
+		if !hasHelpArg([]string{"set", a}) {
+			t.Errorf("hasHelpArg(%q) = false", a)
+		}
+	}
+	for _, a := range []string{"-H", "--HELP", "h", "help", "-"} {
+		if hasHelpArg([]string{a}) {
+			t.Errorf("hasHelpArg(%q) = true", a)
+		}
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	o := runOpts{prevReqs: stringList{"x"}}
+	var ue usageError
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"history mismatch", func() error { _, err := o.history(); return err }()},
+		{"learn usage", cmdLearn([]string{"--", "ls"})},
+		{"history usage", cmdHistory([]string{"bogus"})},
+		{"key usage", cmdKey([]string{"bogus"})},
+		{"key flag-like provider", cmdKey([]string{"set", "--bogus"})},
+		{"init usage", writeInit(&bytes.Buffer{}, []string{"bash"})},
+	} {
+		if !errors.As(tc.err, &ue) {
+			t.Errorf("%s: got %v, want usageError", tc.name, tc.err)
+		}
+	}
+}
+
+func TestCommandArguments(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NLSH_CONFIG", filepath.Join(dir, "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"providers", cmdProviders([]string{"extra"})},
+		{"config", cmdConfig([]string{"extra"})},
+		{"version", cmdVersion([]string{"extra"})},
+	} {
+		if tc.err == nil {
+			t.Errorf("%s accepted extra arguments", tc.name)
+		}
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NLSH_CONFIG", bad)
+	if err := cmdProviders(nil); err != nil {
+		t.Errorf("providers failed on malformed config: %v", err)
+	}
+}
+
+func TestTypoRouting(t *testing.T) {
+	for _, s := range []string{"provider", "sugest", "keys", "fiz", "inti", "expalin"} {
+		if !looksLikeCommand(s, true) {
+			t.Errorf("%q typo not detected as single word", s)
+		}
+	}
+	for _, s := range []string{"list", "find", "ls"} {
+		if looksLikeCommand(s, true) {
+			t.Errorf("ordinary word %q flagged as command", s)
+		}
+	}
+	for _, s := range []string{"nix", "helm", "unit"} {
+		if looksLikeCommand(s, false) {
+			t.Errorf("short command substitution %q flagged in multiword prompt", s)
+		}
+	}
+	for _, s := range []string{"inti", "expalin"} {
+		if !looksLikeCommand(s, false) {
+			t.Errorf("%q typo not detected in multiword prompt", s)
+		}
+	}
+	for _, s := range []string{"suggest", "explain", "history"} {
+		if looksLikeCommand(s, false) {
+			t.Errorf("exact command %q flagged in multiword prompt", s)
+		}
+	}
+}
+
+func TestHelperProcess(t *testing.T) {
+	if os.Getenv("NLSH_CLI_HELPER") != "1" {
+		return
+	}
+	sep := -1
+	for i, a := range os.Args {
+		if a == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 {
+		os.Exit(99)
+	}
+	os.Args = append([]string{"nlsh"}, os.Args[sep+1:]...)
+	main()
+	os.Exit(0)
+}
+
+func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("NLSH_CONFIG", filepath.Join(home, "missing.json"))
+	t.Setenv("NLSH_NO_KEYCHAIN", "1")
+	t.Setenv("NLSH_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
+	t.Setenv("NLSH_PROVIDER", "")
+	cmdArgs := append([]string{"-test.run=^TestHelperProcess$", "--"}, args...)
+	cmd := exec.Command(os.Args[0], cmdArgs...)
+	var out, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "NLSH_CLI_HELPER=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "NLSH_CLI_HELPER=1")
+	err := cmd.Run()
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("run %v: %v", args, err)
+		}
+		code = ee.ExitCode()
+	}
+	return out.String(), errBuf.String(), code
+}
+
+func TestCLIExitCodesAndOutput(t *testing.T) {
+	_, stderr, code := runCLI(t, "suggest", "--help")
+	if code != 0 {
+		t.Errorf("suggest --help exit = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "Usage:") || strings.Contains(stderr, "help requested") {
+		t.Errorf("suggest --help stderr = %q", stderr)
+	}
+
+	_, stderr, code = runCLI(t, "suggest", "--bogus")
+	if code != 2 {
+		t.Errorf("invalid flag exit = %d, want 2", code)
+	}
+	if strings.Count(stderr, "nlsh:") != 1 || strings.Count(stderr, "not defined") != 1 {
+		t.Errorf("invalid flag should print one error, got %q", stderr)
+	}
+
+	_, stderr, code = runCLI(t, "providers", "extra")
+	if code != 2 || strings.Count(stderr, "nlsh:") != 1 {
+		t.Errorf("providers extra: code=%d stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runCLI(t, "--dry-run", "keys")
+	if code != 2 || !strings.Contains(stderr, "unknown command") {
+		t.Errorf("single-word keys typo should be rejected as usage error: code=%d stderr=%q", code, stderr)
+	}
+	for _, args := range [][]string{
+		{"--dry-run", "nix", "flake", "check"},
+		{"--dry-run", "helm", "list", "releases"},
+		{"--dry-run", "unit", "test", "./..."},
+		{"--dry-run", "explain how grep works"},
+		{"--dry-run", "history of this repo"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 0 {
+			t.Errorf("ordinary multiword prompt %v rejected: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	for _, args := range [][]string{
+		{"--dry-run", "explain", "how", "grep", "works"},
+		{"--provider", "groq", "--dry-run", "explain", "rm -rf ./build"},
+		{"--provider", "ollama", "--dry-run", "init", "zsh"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 2 || !strings.Contains(stderr, "put flags after the subcommand") {
+			t.Errorf("flag-first subcommand %v: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	for _, args := range [][]string{
+		{"--dry-run", "inti", "zsh"},
+		{"--dry-run", "expalin", "ls"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 2 || !strings.Contains(stderr, "unknown command") {
+			t.Errorf("multiword typo %v not rejected: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+
+	if _, stderr, code = runCLI(t, "--dry-run", "list all files"); code != 0 {
+		t.Errorf("quoted multiword prompt rejected: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "list"); code != 2 || !strings.Contains(stderr, "single-word") {
+		t.Errorf("single-word prompt: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "--provider", "ollama", "keys"); code != 2 || !strings.Contains(stderr, "unknown command") {
+		t.Errorf("flag-first keys typo: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "--format=json", "providers"); code != 2 || !strings.Contains(stderr, "unknown command") {
+		t.Errorf("flag-first providers typo: code=%d stderr=%q", code, stderr)
+	}
+	if _, stderr, code = runCLI(t, "--dry-run", "--", "list"); code != 0 {
+		t.Errorf("-- should bypass implicit-request guard: code=%d stderr=%q", code, stderr)
+	}
+
+	for _, args := range [][]string{
+		{"providers", "--help"},
+		{"config", "--help"},
+		{"version", "-h"},
+		{"history", "--h"},
+		{"key", "set", "-help"},
+		{"init", "--help"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 0 || !strings.Contains(stderr, "Usage:") {
+			t.Errorf("%v help: code=%d stderr=%q", args, code, stderr)
+		}
+	}
+	for _, args := range [][]string{
+		{"learn"},
+		{"history", "bogus"},
+		{"key", "bogus"},
+		{"init", "bash"},
+		{"suggest", "--prev-request", "x", "--", "y"},
+	} {
+		if _, stderr, code = runCLI(t, args...); code != 2 || strings.Count(stderr, "nlsh:") != 1 {
+			t.Errorf("%v usage error: code=%d stderr=%q", args, code, stderr)
+		}
 	}
 }
