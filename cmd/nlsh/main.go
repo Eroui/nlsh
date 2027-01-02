@@ -48,7 +48,8 @@ func usagef(format string, a ...any) error {
 
 func hasHelpArg(args []string) bool {
 	for _, a := range args {
-		if a == "-h" || a == "--help" {
+		switch a {
+		case "-h", "--h", "-help", "--help":
 			return true
 		}
 	}

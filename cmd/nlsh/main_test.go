@@ -372,6 +372,19 @@ func TestValidationBeforeProvider(t *testing.T) {
 	}
 }
 
+func TestHasHelpArg(t *testing.T) {
+	for _, a := range []string{"-h", "--h", "-help", "--help"} {
+		if !hasHelpArg([]string{"set", a}) {
+			t.Errorf("hasHelpArg(%q) = false", a)
+		}
+	}
+	for _, a := range []string{"-H", "--HELP", "h", "help", "-"} {
+		if hasHelpArg([]string{a}) {
+			t.Errorf("hasHelpArg(%q) = true", a)
+		}
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	t.Setenv("NLSH_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	t.Setenv("NLSH_NO_KEYCHAIN", "1")
@@ -561,9 +574,9 @@ func TestCLIExitCodesAndOutput(t *testing.T) {
 	for _, args := range [][]string{
 		{"providers", "--help"},
 		{"config", "--help"},
-		{"version", "--help"},
-		{"history", "--help"},
-		{"key", "set", "--help"},
+		{"version", "-h"},
+		{"history", "--h"},
+		{"key", "set", "-help"},
 		{"init", "--help"},
 	} {
 		if _, stderr, code = runCLI(t, args...); code != 0 || !strings.Contains(stderr, "Usage:") {
